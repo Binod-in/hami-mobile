@@ -26,7 +26,7 @@ import {
   REFRESH_EXPIRY_MS,
   tokensEqual,
 } from "../auth/tokens";
-import { sendMail } from "../auth/mailer";
+import { isMailConfigured, sendMail } from "../auth/mailer";
 import { oauthConfigStatus } from "../auth/oauth";
 import {
   clearAuthCookies,
@@ -112,7 +112,7 @@ async function verifyOtpRow(
 }
 
 export const authRouter = router({
-  config: openProcedure.query(() => ({ ...oauthConfigStatus(), emailConfigured: Boolean(process.env.EMAIL_PROVIDER && process.env.EMAIL_PROVIDER !== "none") })),
+  config: openProcedure.query(() => ({ ...oauthConfigStatus(), emailConfigured: isMailConfigured() })),
 
   me: openProcedure.query(async (opts) => {
     if (!opts.ctx.user) return null;
