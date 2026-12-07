@@ -1,14 +1,24 @@
 import * as ReactNative from "react-native";
 
+export const PRODUCTION_API_BASE_URL = "https://hami-api.fly.dev";
+
 /**
- * Get the API base URL, deriving from current hostname if not set.
- * Metro runs on 8081, API server runs on 3000.
+ * Get the API base URL.
+ * - EXPO_PUBLIC_API_BASE_URL always wins (local dev override: point it at
+ *   your dev machine, e.g. http://192.168.1.10:3000).
+ * - Production builds default to the live Fly.io API.
+ * - Otherwise (web dev), derive from the current hostname; Metro runs on
+ *   8081, API server runs on 3000.
  * URL pattern: https://PORT-sandboxid.region.domain
  */
 export function getApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_BASE_URL ?? "";
   if (configured) {
     return configured.replace(/\/$/, "");
+  }
+
+  if (!__DEV__) {
+    return PRODUCTION_API_BASE_URL;
   }
 
   // On web, derive from current hostname by replacing port 8081 with 3000
