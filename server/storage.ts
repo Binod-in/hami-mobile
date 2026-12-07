@@ -1,97 +1,183 @@
-// Preconfigured storage helpers for Manus WebDev templates
-// Uploads via Forge Server presigned URL to S3 (PUT direct).
-// Downloads return /manus-storage/{key} paths served via 307 redirect.
+// S3-compatible media storage for HAMI.
+//
+// Every object key is opaque (`hami/<purpose>/<uuid>.<ext>`): it carries no
+// user id, no sequential id, and nothing guessable. Reads always go through
+// short-lived signed URLs that are only issued after an authorization check
+// by the caller (tRPC procedure or /api/media route).
+//
+// When no S3 credentials are configured, every operation throws
+// StorageNotConfiguredError so API layers can return an explicit
+// "not configured" state instead of pretending uploads work.
 
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { randomUUID } from "node:crypto";
+import { BadRequestError, StorageNotConfiguredError } from "../shared/_core/errors.js";
 import { ENV } from "./_core/env";
 
-function getForgeConfig() {
-  const forgeUrl = ENV.forgeApiUrl;
-  const forgeKey = ENV.forgeApiKey;
+export const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
 
-  if (!forgeUrl || !forgeKey) {
-    throw new Error(
-      "Storage config missing: set BUILT_IN_FORGE_API_URL and BUILT_IN_FORGE_API_KEY",
-    );
+export const MAX_CHAT_IMAGE_BYTES = 10_000_000;
+export const MAX_AVATAR_BYTES = 5_000_000;
+export const MEDIA_DOWNLOAD_URL_TTL_SECONDS = 15 * 60;
+export const MEDIA_UPLOAD_URL_TTL_SECONDS = 10 * 60;
+
+export type MediaPurpose = "chat" | "memory" | "gallery" | "avatar" | "generated";
+
+export function isStorageConfigured(): boolean {
+  return Boolean(ENV.s3Endpoint && ENV.s3Bucket && ENV.s3AccessKeyId && ENV.s3SecretAccessKey);
+}
+
+function requireStorageConfig() {
+  if (!isStorageConfigured()) throw StorageNotConfiguredError();
+  return {
+    endpoint: ENV.s3Endpoint,
+    region: ENV.s3Region,
+    bucket: ENV.s3Bucket,
+    accessKeyId: ENV.s3AccessKeyId,
+    secretAccessKey: ENV.s3SecretAccessKey,
+    forcePathStyle: ENV.s3ForcePathStyle,
+  };
+}
+
+let _client: S3Client | null = null;
+
+function getS3Client(): S3Client {
+  const config = requireStorageConfig();
+  if (!_client) {
+    _client = new S3Client({
+      endpoint: config.endpoint,
+      region: config.region,
+      forcePathStyle: config.forcePathStyle,
+      credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
+    });
   }
-
-  return { forgeUrl: forgeUrl.replace(/\/+$/, ""), forgeKey };
+  return _client;
 }
 
-function normalizeKey(relKey: string): string {
-  return relKey.replace(/^\/+/, "");
+function extensionForMimeType(mimeType: AllowedImageMimeType): string {
+  switch (mimeType) {
+    case "image/jpeg":
+      return "jpg";
+    case "image/png":
+      return "png";
+    case "image/webp":
+      return "webp";
+  }
 }
 
-function appendHashSuffix(relKey: string): string {
-  const hash = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
-  const lastDot = relKey.lastIndexOf(".");
-  if (lastDot === -1) return `${relKey}_${hash}`;
-  return `${relKey.slice(0, lastDot)}_${hash}${relKey.slice(lastDot)}`;
+export function buildStorageKey(purpose: MediaPurpose, mimeType: AllowedImageMimeType): string {
+  return `hami/${purpose}/${randomUUID()}.${extensionForMimeType(mimeType)}`;
 }
 
-export async function storagePut(
-  relKey: string,
-  data: Buffer | Uint8Array | string,
-  contentType = "application/octet-stream",
-): Promise<{ key: string; url: string }> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
-  const key = appendHashSuffix(normalizeKey(relKey));
+function sniffImageMimeType(bytes: Uint8Array): AllowedImageMimeType | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) return "image/png";
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) return "image/webp";
+  return null;
+}
 
-  // 1. Get presigned PUT URL from Forge
-  const presignUrl = new URL("v1/storage/presign/put", forgeUrl + "/");
-  presignUrl.searchParams.set("path", key);
+export function validateImageMetadata(input: {
+  mimeType: string;
+  byteSize: number;
+  maxBytes: number;
+}): AllowedImageMimeType {
+  if (!(ALLOWED_IMAGE_MIME_TYPES as readonly string[]).includes(input.mimeType)) {
+    throw BadRequestError("Unsupported image type. Use JPEG, PNG, or WebP.");
+  }
+  if (!Number.isInteger(input.byteSize) || input.byteSize <= 0 || input.byteSize > input.maxBytes) {
+    throw BadRequestError(`Image must be between 1 byte and ${input.maxBytes} bytes.`);
+  }
+  return input.mimeType as AllowedImageMimeType;
+}
 
-  const presignResp = await fetch(presignUrl, {
-    headers: { Authorization: `Bearer ${forgeKey}` },
+export function validateImageBytes(bytes: Uint8Array, claimedMimeType: AllowedImageMimeType): void {
+  const actual = sniffImageMimeType(bytes);
+  if (!actual) throw BadRequestError("The uploaded file is not a valid JPEG, PNG, or WebP image.");
+  if (actual !== claimedMimeType) throw BadRequestError("Image content does not match the declared type.");
+}
+
+export async function putMediaObject(input: {
+  purpose: MediaPurpose;
+  bytes: Uint8Array;
+  mimeType: string;
+  maxBytes: number;
+}): Promise<{ key: string; byteSize: number }> {
+  const config = requireStorageConfig();
+  const mimeType = validateImageMetadata({ mimeType: input.mimeType, byteSize: input.bytes.byteLength, maxBytes: input.maxBytes });
+  validateImageBytes(input.bytes, mimeType);
+  const key = buildStorageKey(input.purpose, mimeType);
+  await getS3Client().send(new PutObjectCommand({
+    Bucket: config.bucket,
+    Key: key,
+    Body: input.bytes,
+    ContentType: mimeType,
+    ContentLength: input.bytes.byteLength,
+  }));
+  return { key, byteSize: input.bytes.byteLength };
+}
+
+export async function issueMediaUploadUrl(input: {
+  purpose: MediaPurpose;
+  mimeType: string;
+  byteSize: number;
+  maxBytes: number;
+}): Promise<{ key: string; url: string; expiresAt: string }> {
+  const config = requireStorageConfig();
+  const mimeType = validateImageMetadata(input);
+  const key = buildStorageKey(input.purpose, mimeType);
+  const command = new PutObjectCommand({
+    Bucket: config.bucket,
+    Key: key,
+    ContentType: mimeType,
+    ContentLength: input.byteSize,
   });
-
-  if (!presignResp.ok) {
-    const msg = await presignResp.text().catch(() => presignResp.statusText);
-    throw new Error(`Storage presign failed (${presignResp.status}): ${msg}`);
-  }
-
-  const { url: s3Url } = (await presignResp.json()) as { url: string };
-  if (!s3Url) throw new Error("Forge returned empty presign URL");
-
-  // 2. PUT file directly to S3
-  const blob =
-    typeof data === "string"
-      ? new Blob([data], { type: contentType })
-      : new Blob([data as any], { type: contentType });
-
-  const uploadResp = await fetch(s3Url, {
-    method: "PUT",
-    headers: { "Content-Type": contentType },
-    body: blob,
-  });
-
-  if (!uploadResp.ok) {
-    throw new Error(`Storage upload to S3 failed (${uploadResp.status})`);
-  }
-
-  return { key, url: `/manus-storage/${key}` };
+  const url = await getSignedUrl(getS3Client(), command, { expiresIn: MEDIA_UPLOAD_URL_TTL_SECONDS });
+  return { key, url, expiresAt: new Date(Date.now() + MEDIA_UPLOAD_URL_TTL_SECONDS * 1000).toISOString() };
 }
 
-export async function storageGet(relKey: string): Promise<{ key: string; url: string }> {
-  const key = normalizeKey(relKey);
-  return { key, url: `/manus-storage/${key}` };
+export async function verifyUploadedObject(input: {
+  key: string;
+  mimeType: string;
+  maxBytes: number;
+}): Promise<{ byteSize: number; mimeType: string }> {
+  const config = requireStorageConfig();
+  validateImageMetadata({ mimeType: input.mimeType, byteSize: 1, maxBytes: input.maxBytes });
+  const head = await getS3Client().send(new HeadObjectCommand({ Bucket: config.bucket, Key: input.key }));
+  const byteSize = head.ContentLength ?? 0;
+  const mimeType = head.ContentType ?? "";
+  validateImageMetadata({ mimeType, byteSize, maxBytes: input.maxBytes });
+  return { byteSize, mimeType };
 }
 
-export async function storageGetSignedUrl(relKey: string): Promise<string> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
-  const key = normalizeKey(relKey);
+export async function getMediaDownloadUrl(
+  key: string,
+  expiresInSeconds: number = MEDIA_DOWNLOAD_URL_TTL_SECONDS,
+): Promise<string> {
+  const config = requireStorageConfig();
+  return getSignedUrl(
+    getS3Client(),
+    new GetObjectCommand({ Bucket: config.bucket, Key: key }),
+    { expiresIn: expiresInSeconds },
+  );
+}
 
-  const getUrl = new URL("v1/storage/presign/get", forgeUrl + "/");
-  getUrl.searchParams.set("path", key);
-
-  const resp = await fetch(getUrl, {
-    headers: { Authorization: `Bearer ${forgeKey}` },
-  });
-
-  if (!resp.ok) {
-    const msg = await resp.text().catch(() => resp.statusText);
-    throw new Error(`Storage signed URL failed (${resp.status}): ${msg}`);
-  }
-
-  const { url } = (await resp.json()) as { url: string };
-  return url;
+export async function deleteMediaObject(key: string): Promise<void> {
+  const config = requireStorageConfig();
+  await getS3Client().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
 }

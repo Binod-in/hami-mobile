@@ -16,10 +16,10 @@ function Bubble({ message }: { message: Message }) {
   return <View style={[styles.bubbleRow, message.fromMe && styles.bubbleRowMe]}><>{!message.fromMe ? <Avatar initials="SP" size={30} online /> : null}</><View style={[styles.bubble, message.fromMe ? { backgroundColor: colors.primary } : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}><Text style={[styles.bubbleText, { color: message.fromMe ? "#FFF9F7" : colors.foreground }]}>{message.text}</Text><View style={styles.bubbleMeta}><Text style={[styles.bubbleTime, { color: message.fromMe ? "#EBC5CD" : colors.muted }]}>{message.time}</Text>{message.fromMe ? <Text style={[styles.read, { color: message.read ? "#F6B5C3" : "#EBC5CD" }]}>✓✓</Text> : null}</View></View></View>;
 }
 
-function RemoteBubble({ message, currentUserId }: { message: any; currentUserId?: number }) {
+function RemoteBubble({ message, currentUserId }: { message: any; currentUserId?: string }) {
   const colors = useColors();
   const fromMe = message.senderId === currentUserId;
-  const imageUrl = message.attachment ? `${getApiBaseUrl()}/manus-storage/${message.attachment.storageKey}` : null;
+  const imageUrl = message.attachment ? (message.attachment.url ?? `${getApiBaseUrl()}/api/media?key=${encodeURIComponent(message.attachment.storageKey)}`) : null;
   return <View style={[styles.bubbleRow, fromMe && styles.bubbleRowMe]}>{!fromMe ? <Avatar initials="SP" size={30} online /> : null}<View style={[styles.bubble, fromMe ? { backgroundColor: colors.primary } : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}>{imageUrl ? <Image source={{ uri: imageUrl }} style={styles.messageImage} resizeMode="cover" /> : null}{message.body ? <Text style={[styles.bubbleText, { color: fromMe ? "#FFF9F7" : colors.foreground }]}>{message.body}</Text> : null}<View style={styles.bubbleMeta}><Text style={[styles.bubbleTime, { color: fromMe ? "#EBC5CD" : colors.muted }]}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</Text>{fromMe ? <Text style={[styles.read, { color: "#F6B5C3" }]}>✓✓</Text> : null}</View></View></View>;
 }
 

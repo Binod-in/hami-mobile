@@ -15,7 +15,7 @@
  *     }]
  *   });
  */
-import { storagePut } from "../storage";
+import { getMediaDownloadUrl, MAX_CHAT_IMAGE_BYTES, putMediaObject } from "../storage";
 import { ENV } from "./env";
 
 // Default model for generated sites. "MODEL_GPT_IMAGE_2" is the forge images.v1
@@ -87,8 +87,14 @@ export async function generateImage(options: GenerateImageOptions): Promise<Gene
   const base64Data = result.image.b64Json;
   const buffer = Buffer.from(base64Data, "base64");
 
-  // Save to S3
-  const { url } = await storagePut(`generated/${Date.now()}.png`, buffer, result.image.mimeType);
+  // Save to S3-compatible storage under an opaque key.
+  const { key } = await putMediaObject({
+    purpose: "generated",
+    bytes: buffer,
+    mimeType: result.image.mimeType,
+    maxBytes: MAX_CHAT_IMAGE_BYTES,
+  });
+  const url = await getMediaDownloadUrl(key);
   return {
     url,
   };

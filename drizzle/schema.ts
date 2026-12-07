@@ -1,69 +1,268 @@
-import { index, int, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import {
+  boolean,
+  date,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  varchar,
+} from "drizzle-orm/pg-core";
 
-export const users = mysqlTable("users", {
-  id: int("id").autoincrement().primaryKey(),
-  openId: varchar("openId", { length: 64 }).notNull().unique(),
+export const roleEnum = pgEnum("role", ["user", "admin"]);
+export const connectionModeEnum = pgEnum("connection_mode", ["Partner", "Family", "Friends", "Private group"]);
+export const inviteStatusEnum = pgEnum("invite_status", ["pending", "accepted", "declined", "revoked", "expired"]);
+export const relationshipModeEnum = pgEnum("relationship_mode", ["Partner", "Family", "Friends", "Private group"]);
+export const conversationKindEnum = pgEnum("conversation_kind", ["personal", "private"]);
+export const messageKindEnum = pgEnum("message_kind", ["text", "image"]);
+export const dateKindEnum = pgEnum("important_date_kind", ["anniversary", "birthday", "custom"]);
+
+const timestamps = {
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
+};
+
+export const users = pgTable("users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  openId: varchar("open_id", { length: 64 }).notNull().unique(),
   name: text("name"),
-  email: varchar("email", { length: 320 }),
-  loginMethod: varchar("loginMethod", { length: 64 }),
-  role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
+  email: varchar("email", { length: 320 }).unique(),
+  loginMethod: varchar("login_method", { length: 64 }),
+  role: roleEnum("role").default("user").notNull(),
+  createdAt: timestamps.createdAt,
+  updatedAt: timestamps.updatedAt,
+  lastSignedIn: timestamp("last_signed_in", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 });
 
-export const profiles = mysqlTable("profiles", {
-  id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull().unique(),
+export const profiles = pgTable("profiles", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
   username: varchar("username", { length: 64 }).notNull(),
-  displayName: varchar("displayName", { length: 120 }).notNull(),
-  connectionMode: mysqlEnum("connectionMode", ["Partner", "Family", "Friends", "Private group"]).default("Partner").notNull(),
-  avatarUrl: varchar("avatarUrl", { length: 500 }),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  displayName: varchar("display_name", { length: 120 }).notNull(),
+  connectionMode: connectionModeEnum("connection_mode").default("Partner").notNull(),
+  bio: varchar("bio", { length: 280 }),
+  avatarUrl: varchar("avatar_url", { length: 500 }),
+  avatarStorageKey: varchar("avatar_storage_key", { length: 500 }),
+  createdAt: timestamps.createdAt,
+  updatedAt: timestamps.updatedAt,
 }, (table) => ({ usernameIdx: uniqueIndex("profiles_username_idx").on(table.username) }));
 
-export const conversations = mysqlTable("conversations", {
-  id: int("id").autoincrement().primaryKey(),
-  kind: mysqlEnum("kind", ["private", "group"]).default("private").notNull(),
+export const connectionInvites = pgTable("connection_invites", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  code: varchar("code", { length: 16 }).notNull(),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  recipientId: uuid("recipient_id").references(() => users.id, { onDelete: "set null" }),
+  status: inviteStatusEnum("status").default("pending").notNull(),
+  createdAt: timestamps.createdAt,
+  expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+  respondedAt: timestamp("responded_at", { withTimezone: true, mode: "date" }),
+}, (table) => ({
+  codeIdx: uniqueIndex("connection_invites_code_idx").on(table.code),
+  creatorIdx: index("connection_invites_creator_idx").on(table.createdBy, table.status),
+}));
+
+export const connections = pgTable("connections", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  requesterId: uuid("requester_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamps.createdAt,
+  acceptedAt: timestamp("accepted_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({
+  pairIdx: uniqueIndex("connections_pair_idx").on(table.requesterId, table.recipientId),
+  requesterIdx: index("connections_requester_idx").on(table.requesterId),
+  recipientIdx: index("connections_recipient_idx").on(table.recipientId),
+}));
+
+export const relationships = pgTable("relationships", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  connectionId: uuid("connection_id").notNull().unique().references(() => connections.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 160 }),
+  startDate: date("start_date", { mode: "date" }).notNull(),
+  mode: relationshipModeEnum("mode").default("Partner").notNull(),
+  createdAt: timestamps.createdAt,
+  updatedAt: timestamps.updatedAt,
+});
+
+export const importantDates = pgTable("important_dates", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  relationshipId: uuid("relationship_id").references(() => relationships.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 160 }).notNull(),
+  eventDate: date("event_date", { mode: "date" }).notNull(),
+  kind: dateKindEnum("kind").default("custom").notNull(),
+  recurring: boolean("recurring").default(true).notNull(),
+  createdAt: timestamps.createdAt,
+}, (table) => ({
+  ownerIdx: index("important_dates_owner_idx").on(table.ownerId),
+  relationshipIdx: index("important_dates_relationship_idx").on(table.relationshipId),
+}));
+
+export const conversations = pgTable("conversations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  connectionId: uuid("connection_id").references(() => connections.id, { onDelete: "set null" }),
+  kind: conversationKindEnum("kind").default("personal").notNull(),
   title: varchar("title", { length: 160 }),
-  createdBy: int("createdBy").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-}, (table) => ({ createdByIdx: index("conversations_created_by_idx").on(table.createdBy) }));
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamps.createdAt,
+  updatedAt: timestamps.updatedAt,
+}, (table) => ({
+  createdByIdx: index("conversations_created_by_idx").on(table.createdBy),
+  connectionIdx: index("conversations_connection_idx").on(table.connectionId),
+}));
 
-export const conversationMembers = mysqlTable("conversationMembers", {
-  id: int("id").autoincrement().primaryKey(),
-  conversationId: int("conversationId").notNull(),
-  userId: int("userId").notNull(),
-  joinedAt: timestamp("joinedAt").defaultNow().notNull(),
-}, (table) => ({ memberIdx: uniqueIndex("conversation_members_idx").on(table.conversationId, table.userId) }));
+export const conversationMembers = pgTable("conversation_members", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  lastReadAt: timestamp("last_read_at", { withTimezone: true, mode: "date" }),
+}, (table) => ({
+  memberIdx: uniqueIndex("conversation_members_idx").on(table.conversationId, table.userId),
+  userIdx: index("conversation_members_user_idx").on(table.userId),
+}));
 
-export const messages = mysqlTable("messages", {
-  id: int("id").autoincrement().primaryKey(),
-  conversationId: int("conversationId").notNull(),
-  senderId: int("senderId").notNull(),
+export const messages = pgTable("messages", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  senderId: uuid("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   body: text("body"),
-  kind: mysqlEnum("kind", ["text", "image"]).default("text").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  readAt: timestamp("readAt"),
+  kind: messageKindEnum("kind").default("text").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, (table) => ({ conversationIdx: index("messages_conversation_idx").on(table.conversationId, table.createdAt) }));
 
-export const messageAttachments = mysqlTable("messageAttachments", {
-  id: int("id").autoincrement().primaryKey(),
-  messageId: int("messageId").notNull(),
-  storageKey: varchar("storageKey", { length: 500 }).notNull(),
-  mimeType: varchar("mimeType", { length: 100 }).notNull(),
-  byteSize: int("byteSize").notNull(),
-  width: int("width"),
-  height: int("height"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-}, (table) => ({ messageIdx: index("message_attachments_message_idx").on(table.messageId) }));
+export const messageAttachments = pgTable("message_attachments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  messageId: uuid("message_id").notNull().unique().references(() => messages.id, { onDelete: "cascade" }),
+  storageKey: varchar("storage_key", { length: 500 }).notNull(),
+  mimeType: varchar("mime_type", { length: 100 }).notNull(),
+  byteSize: integer("byte_size").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({ storageKeyIdx: uniqueIndex("message_attachments_key_idx").on(table.storageKey) }));
+
+export const memories = pgTable("memories", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  connectionId: uuid("connection_id").references(() => connections.id, { onDelete: "set null" }),
+  title: varchar("title", { length: 200 }).notNull(),
+  memoryDate: date("memory_date", { mode: "date" }),
+  location: varchar("location", { length: 200 }),
+  description: text("description"),
+  createdAt: timestamps.createdAt,
+  updatedAt: timestamps.updatedAt,
+}, (table) => ({
+  authorIdx: index("memories_author_idx").on(table.authorId, table.memoryDate),
+  connectionIdx: index("memories_connection_idx").on(table.connectionId),
+}));
+
+export const memoryAttachments = pgTable("memory_attachments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  memoryId: uuid("memory_id").notNull().references(() => memories.id, { onDelete: "cascade" }),
+  storageKey: varchar("storage_key", { length: 500 }).notNull(),
+  mimeType: varchar("mime_type", { length: 100 }).notNull(),
+  byteSize: integer("byte_size").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({
+  memoryIdx: index("memory_attachments_memory_idx").on(table.memoryId),
+  storageKeyIdx: uniqueIndex("memory_attachments_key_idx").on(table.storageKey),
+}));
+
+export const galleryPhotos = pgTable("gallery_photos", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  connectionId: uuid("connection_id").notNull().references(() => connections.id, { onDelete: "cascade" }),
+  uploadedBy: uuid("uploaded_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  storageKey: varchar("storage_key", { length: 500 }).notNull(),
+  caption: varchar("caption", { length: 280 }),
+  mimeType: varchar("mime_type", { length: 100 }).notNull(),
+  byteSize: integer("byte_size").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({
+  connectionIdx: index("gallery_photos_connection_idx").on(table.connectionId, table.createdAt),
+  storageKeyIdx: uniqueIndex("gallery_photos_key_idx").on(table.storageKey),
+}));
+
+export const dailyUpdates = pgTable("daily_updates", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  connectionId: uuid("connection_id").references(() => connections.id, { onDelete: "set null" }),
+  title: varchar("title", { length: 200 }).notNull(),
+  body: text("body"),
+  moodLabel: varchar("mood_label", { length: 32 }),
+  occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({
+  authorIdx: index("daily_updates_author_idx").on(table.authorId, table.occurredAt),
+  connectionIdx: index("daily_updates_connection_idx").on(table.connectionId),
+}));
+
+export const letters = pgTable("letters", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 200 }).notNull(),
+  body: text("body").notNull(),
+  deliverAt: timestamp("deliver_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  openedAt: timestamp("opened_at", { withTimezone: true, mode: "date" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({
+  recipientIdx: index("letters_recipient_idx").on(table.recipientId, table.deliverAt),
+  authorIdx: index("letters_author_idx").on(table.authorId),
+}));
+
+export const giftCatalog = pgTable("gift_catalog", {
+  slug: varchar("slug", { length: 64 }).primaryKey(),
+  name: varchar("name", { length: 120 }).notNull(),
+  emoji: varchar("emoji", { length: 16 }),
+  isActive: boolean("is_active").default(true).notNull(),
+});
+
+export const giftTransactions = pgTable("gift_transactions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  senderId: uuid("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  giftSlug: varchar("gift_slug", { length: 64 }).notNull().references(() => giftCatalog.slug),
+  message: varchar("message", { length: 280 }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({
+  recipientIdx: index("gift_transactions_recipient_idx").on(table.recipientId, table.createdAt),
+  senderIdx: index("gift_transactions_sender_idx").on(table.senderId),
+}));
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 export type Profile = typeof profiles.$inferSelect;
 export type InsertProfile = typeof profiles.$inferInsert;
+export type ConnectionInvite = typeof connectionInvites.$inferSelect;
+export type InsertConnectionInvite = typeof connectionInvites.$inferInsert;
+export type Connection = typeof connections.$inferSelect;
+export type InsertConnection = typeof connections.$inferInsert;
+export type Relationship = typeof relationships.$inferSelect;
+export type InsertRelationship = typeof relationships.$inferInsert;
+export type ImportantDate = typeof importantDates.$inferSelect;
+export type InsertImportantDate = typeof importantDates.$inferInsert;
 export type Conversation = typeof conversations.$inferSelect;
+export type InsertConversation = typeof conversations.$inferInsert;
+export type ConversationMember = typeof conversationMembers.$inferSelect;
 export type Message = typeof messages.$inferSelect;
+export type InsertMessage = typeof messages.$inferInsert;
 export type MessageAttachment = typeof messageAttachments.$inferSelect;
+export type Memory = typeof memories.$inferSelect;
+export type InsertMemory = typeof memories.$inferInsert;
+export type MemoryAttachment = typeof memoryAttachments.$inferSelect;
+export type GalleryPhoto = typeof galleryPhotos.$inferSelect;
+export type InsertGalleryPhoto = typeof galleryPhotos.$inferInsert;
+export type DailyUpdate = typeof dailyUpdates.$inferSelect;
+export type InsertDailyUpdate = typeof dailyUpdates.$inferInsert;
+export type Letter = typeof letters.$inferSelect;
+export type InsertLetter = typeof letters.$inferInsert;
+export type GiftCatalogEntry = typeof giftCatalog.$inferSelect;
+export type GiftTransaction = typeof giftTransactions.$inferSelect;
+export type InsertGiftTransaction = typeof giftTransactions.$inferInsert;
