@@ -3,8 +3,10 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
-import { Avatar, IconButton, Pill, PrimaryButton, SectionHeading, Surface } from "@/components/hami-primitives";
-import { getDaysUntilNextDate, getTogetherDuration, moodOptions, useHami, type Mood } from "@/lib/hami-context";
+import { Avatar, BottomSheet, IconButton, MoodOption, Pill, PrimaryButton, SectionHeading, SheetHeader, Surface } from "@/components/hami-primitives";
+import { getTogetherDuration, moodOptions, useHami } from "@/lib/hami-context";
+import { daysUntilAnniversary, initialsFor } from "@/lib/utils";
+import { useMomentComposer } from "@/hooks/use-moment-composer";
 import { useColors } from "@/hooks/use-colors";
 import { useAccount } from "@/lib/account-context";
 
@@ -25,21 +27,13 @@ export default function HomeScreen() {
   const { profile } = useAccount();
   const { updates, memories, addUpdate, partner } = useHami();
   const displayName = profile?.displayName || "your person";
-  const initials = profile?.displayName ? profile.displayName.slice(0, 2).toUpperCase() : "YOU";
+  const initials = initialsFor(profile?.displayName, "YOU");
   const duration = useMemo(() => partner ? getTogetherDuration(partner.relationshipStartDate) : null, [partner]);
-  const anniversaryDays = partner ? getDaysUntilNextDate(Number(partner.relationshipStartDate.slice(5, 7)), Number(partner.relationshipStartDate.slice(8, 10))) : null;
+  const anniversaryDays = partner ? daysUntilAnniversary(partner.relationshipStartDate) : null;
   const [composerOpen, setComposerOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [detail, setDetail] = useState("");
-  const [selectedMood, setSelectedMood] = useState<Mood>(moodOptions[1]);
+  const { title, setTitle, detail, setDetail, selectedMood, setSelectedMood, saveMoment } = useMomentComposer(moodOptions[1]);
 
-  const saveUpdate = () => {
-    if (!title.trim()) return;
-    addUpdate(title.trim(), detail.trim() || "A little moment from today.", selectedMood);
-    setTitle("");
-    setDetail("");
-    setComposerOpen(false);
-  };
+  const saveUpdate = () => saveMoment(addUpdate, () => setComposerOpen(false));
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}>
@@ -59,7 +53,7 @@ export default function HomeScreen() {
           <View style={styles.heroTop}>
             <View style={styles.partnerCluster}>
               <Avatar initials={initials} size={50} avatarUrl={profile?.avatarUrl} />
-              {partner ? <View style={[styles.avatarOverlap, { borderColor: "#2C1B21" }]}><Avatar initials={partner.name.slice(0, 2).toUpperCase()} size={50} avatarUrl={partner.avatarUrl} online /></View> : null}
+              {partner ? <View style={[styles.avatarOverlap, { borderColor: "#2C1B21" }]}><Avatar initials={initialsFor(partner.name, "")} size={50} avatarUrl={partner.avatarUrl} online /></View> : null}
             </View>
             <Pill label={partner ? "CONNECTED" : "YOUR SPACE"} color={partner ? "#4A9276" : "#775060"} />
           </View>
@@ -107,15 +101,14 @@ export default function HomeScreen() {
       </ScrollView>
 
       <Modal visible={composerOpen} animationType="slide" transparent onRequestClose={() => setComposerOpen(false)}>
-        <View style={styles.modalBackdrop}><View style={[styles.sheet, { backgroundColor: colors.background }]}>
-          <View style={styles.sheetHandle} />
-          <View style={styles.sheetHeader}><View><Text style={[styles.sheetEyebrow, { color: colors.primary }]}>A MOMENT FROM TODAY</Text><Text style={[styles.sheetTitle, { color: colors.foreground }]}>What’s happening?</Text></View><IconButton name="xmark" accessibilityLabel="Close" onPress={() => setComposerOpen(false)} /></View>
+        <BottomSheet>
+          <SheetHeader eyebrow="A MOMENT FROM TODAY" title="What’s happening?" onClose={() => setComposerOpen(false)} />
           <TextInput value={title} onChangeText={setTitle} placeholder="Give it a name" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} returnKeyType="next" />
           <TextInput value={detail} onChangeText={setDetail} placeholder="Add a little detail..." placeholderTextColor={colors.muted} multiline style={[styles.textArea, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} />
           <Text style={[styles.fieldLabel, { color: colors.muted }]}>How are you feeling?</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moodRow}>{moodOptions.map((mood) => <Pressable key={mood.label} onPress={() => setSelectedMood(mood)} style={[styles.moodOption, { backgroundColor: selectedMood.label === mood.label ? "#F5E1E5" : colors.surface, borderColor: selectedMood.label === mood.label ? colors.primary : colors.border }]}><Text style={styles.moodOptionEmoji}>{mood.emoji}</Text><Text style={[styles.moodOptionText, { color: colors.foreground }]}>{mood.label}</Text></Pressable>)}</ScrollView>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moodRow}>{moodOptions.map((mood) => <MoodOption key={mood.label} label={mood.label} emoji={mood.emoji} selected={selectedMood.label === mood.label} onPress={() => setSelectedMood(mood)} style={styles.moodOption} />)}</ScrollView>
           <PrimaryButton label="Save today’s moment" icon="checkmark" onPress={saveUpdate} />
-        </View></View>
+        </BottomSheet>
       </Modal>
     </ScreenContainer>
   );
@@ -172,17 +165,9 @@ const styles = StyleSheet.create({
   quote: { fontSize: 15, lineHeight: 22, fontWeight: "700", maxWidth: 280 },
   quoteBy: { fontSize: 11, marginTop: 9 },
   pressed: { opacity: 0.72, transform: [{ scale: 0.985 }] },
-  modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(36, 23, 29, 0.36)" },
-  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: 34 },
-  sheetHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: "#D8C4C7", alignSelf: "center", marginBottom: 18 },
-  sheetHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 17 },
-  sheetEyebrow: { fontSize: 10, letterSpacing: 1.5, fontWeight: "800", marginBottom: 5 },
-  sheetTitle: { fontSize: 25, fontWeight: "800", letterSpacing: -0.5 },
   input: { minHeight: 50, borderWidth: 1, borderRadius: 16, paddingHorizontal: 15, fontSize: 15, marginBottom: 10 },
   textArea: { minHeight: 90, borderWidth: 1, borderRadius: 16, paddingHorizontal: 15, paddingTop: 14, fontSize: 15, textAlignVertical: "top", marginBottom: 16 },
   fieldLabel: { fontSize: 12, fontWeight: "700", marginBottom: 10 },
   moodRow: { gap: 8, paddingBottom: 18 },
-  moodOption: { minWidth: 72, minHeight: 62, borderRadius: 15, borderWidth: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 7 },
-  moodOptionEmoji: { fontSize: 20, marginBottom: 4 },
-  moodOptionText: { fontSize: 10, fontWeight: "700" },
+  moodOption: { minWidth: 72, minHeight: 62, paddingHorizontal: 7 },
 });

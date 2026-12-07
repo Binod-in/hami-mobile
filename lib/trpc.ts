@@ -1,8 +1,9 @@
 import { createTRPCReact } from "@trpc/react-query";
-import { createWSClient, httpBatchLink, splitLink, wsLink, type TRPCWebSocketClient } from "@trpc/client";
+import { createWSClient, splitLink, wsLink, type TRPCWebSocketClient } from "@trpc/client";
 import superjson from "superjson";
 import type { AppRouter } from "@/server/routers";
-import { getApiBaseUrl } from "@/constants/oauth";
+import { getApiBaseUrl } from "@/lib/api-url";
+import { apiHttpBatchLink } from "@/lib/trpc-links";
 import * as Auth from "@/lib/_core/auth";
 
 /**
@@ -47,22 +48,7 @@ function getWsClient(): TRPCWebSocketClient | null {
 }
 
 function httpLinks() {
-  return httpBatchLink({
-    url: `${getApiBaseUrl()}/api/trpc`,
-    // tRPC v11: transformer MUST be inside httpBatchLink, not at root
-    transformer: superjson,
-    async headers() {
-      const token = Auth.getAccessToken();
-      return token ? { Authorization: `Bearer ${token}` } : {};
-    },
-    // Custom fetch to include credentials for cookie-based auth
-    fetch(url, options) {
-      return fetch(url, {
-        ...options,
-        credentials: "include",
-      });
-    },
-  });
+  return apiHttpBatchLink(() => Auth.getAccessToken());
 }
 
 /**

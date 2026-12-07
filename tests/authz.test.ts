@@ -1,19 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  bytesToBase64Url,
+  base64UrlToBytes,
   decryptJson,
   deriveConnectionKey,
-  deriveIdentityKeypair,
-  derivePersonalKey,
   derivePurposeKey,
   encryptJson,
   parseEnvelope,
-  seedFromPhrase,
-  generateRecoveryPhrase,
   serializeEnvelope,
 } from "../shared/crypto";
-import { callerForUser, insertTestUser, setupTestDb, teardownTestDb, type TestContext } from "./helpers/pgmem";
+import { expectCode } from "./helpers/expect";
+import { callerForUser, insertTestUser, setupConnectedPair, setupTestDb, teardownTestDb, type TestContext, type TestRing } from "./helpers/pgmem";
 
 let t: TestContext;
 
@@ -25,26 +22,6 @@ afterEach(async () => {
   await teardownTestDb(t.pool);
 });
 
-async function expectCode(promise: Promise<unknown>, code: string): Promise<string> {
-  try {
-    await promise;
-  } catch (error) {
-    const actual = (error as { code?: string }).code;
-    expect(actual).toBe(code);
-    return (error as Error).message;
-  }
-  throw new Error(`expected ${code} but the call succeeded`);
-}
-
-type Keyring = { seed: Uint8Array; publicKey: string; secretKey: Uint8Array };
-
-function makeKeyring(): Keyring {
-  const { phrase } = generateRecoveryPhrase();
-  const seed = seedFromPhrase(phrase);
-  const pair = deriveIdentityKeypair(seed);
-  return { seed, publicKey: bytesToBase64Url(pair.publicKey), secretKey: pair.secretKey };
-}
-
 function enc(key: Uint8Array, purpose: "chat" | "letter" | "memory" | "update" | "gallery" | "media", text: string): string {
   return serializeEnvelope(encryptJson(key, text));
 }
@@ -53,36 +30,13 @@ function dec(key: Uint8Array, stored: string): string {
   return decryptJson<string>(key, parseEnvelope(stored));
 }
 
-async function setupConnectedPair() {
-  const a = await insertTestUser(t.pool, { email: "a-pair@example.com", verified: true });
-  const b = await insertTestUser(t.pool, { email: "b-pair@example.com", verified: true });
-  const c = await insertTestUser(t.pool, { email: "c-stranger@example.com", verified: true });
-  const ac = callerForUser({ id: a.id, openId: `test:${a.id}`, email: a.email }).caller;
-  const bc = callerForUser({ id: b.id, openId: `test:${b.id}`, email: b.email }).caller;
-  const cc = callerForUser({ id: c.id, openId: `test:${c.id}`, email: c.email }).caller;
-  const ringA = makeKeyring();
-  const ringB = makeKeyring();
-  await ac.keys.publish({ publicKey: ringA.publicKey });
-  await bc.keys.publish({ publicKey: ringB.publicKey });
-  const invite = await ac.connections.createInvite();
-  const connection = await bc.connections.acceptInvite({ code: invite.code });
-  const keyA = derivePurposeKey(
-    deriveConnectionKey(ringA.secretKey, Buffer.from(ringB.publicKey.replace(/-/g, "+").replace(/_/g, "/"), "base64"), connection.id),
-    "chat",
-  );
-  void keyA;
-  return { a, b, c, ac, bc, cc, ringA, ringB, connection };
-}
-
-function connectionPurposeKey(ring: Keyring, peerPublicB64Url: string, connectionId: string, purpose: "chat" | "letter" | "memory" | "update" | "gallery" | "media"): Uint8Array {
-  const padded = peerPublicB64Url.replace(/-/g, "+").replace(/_/g, "/");
-  const peerPublic = Buffer.from(padded, "base64");
-  return derivePurposeKey(deriveConnectionKey(ring.secretKey, new Uint8Array(peerPublic), connectionId), purpose);
+function connectionPurposeKey(ring: TestRing, peerPublicB64Url: string, connectionId: string, purpose: "chat" | "letter" | "memory" | "update" | "gallery" | "media"): Uint8Array {
+  return derivePurposeKey(deriveConnectionKey(ring.secretKey, base64UrlToBytes(peerPublicB64Url), connectionId), purpose);
 }
 
 describe("messages", () => {
   it("user A cannot let user C read or write the A-B conversation", async () => {
-    const { ac, bc, cc, ringA, ringB, connection } = await setupConnectedPair();
+    const { ac, bc, cc, ringA, ringB, connection } = await setupConnectedPair(t.pool);
     const chatA = connectionPurposeKey(ringA, ringB.publicKey, connection.id, "chat");
     const chatB = connectionPurposeKey(ringB, ringA.publicKey, connection.id, "chat");
     const conv = await ac.conversations.ensurePrivate({ connectionId: connection.id });
@@ -99,7 +53,7 @@ describe("messages", () => {
   });
 
   it("rejects plaintext message bodies", async () => {
-    const { ac, connection } = await setupConnectedPair();
+    const { ac, connection } = await setupConnectedPair(t.pool);
     const conv = await ac.conversations.ensurePrivate({ connectionId: connection.id });
     await expectCode(ac.chat.send({ conversationId: conv.conversationId, body: "plaintext" }), "BAD_REQUEST");
   });
@@ -107,8 +61,8 @@ describe("messages", () => {
 
 describe("memories", () => {
   it("keeps private memories author-only and shared ones peer-visible", async () => {
-    const { ac, bc, cc, ringA, ringB, connection } = await setupConnectedPair();
-    const personalA = derivePersonalKey(ringA.seed);
+    const { ac, bc, cc, ringA, ringB, connection } = await setupConnectedPair(t.pool);
+    const personalA = ringA.personal;
     const memoryShared = connectionPurposeKey(ringA, ringB.publicKey, connection.id, "memory");
     const memorySharedB = connectionPurposeKey(ringB, ringA.publicKey, connection.id, "memory");
     const priv = await ac.memories.create({ title: enc(personalA, "memory", "Private") });
@@ -122,14 +76,14 @@ describe("memories", () => {
   });
 
   it("rejects plaintext memory fields", async () => {
-    const { ac } = await setupConnectedPair();
+    const { ac } = await setupConnectedPair(t.pool);
     await expectCode(ac.memories.create({ title: "plaintext" }), "BAD_REQUEST");
   });
 });
 
 describe("letters", () => {
   it("delivers letters to the recipient only, as ciphertext", async () => {
-    const { a, b, ac, bc, cc, ringA, ringB, connection } = await setupConnectedPair();
+    const { a, b, ac, bc, cc, ringA, ringB, connection } = await setupConnectedPair(t.pool);
     void a;
     const letterA = connectionPurposeKey(ringA, ringB.publicKey, connection.id, "letter");
     const letterB = connectionPurposeKey(ringB, ringA.publicKey, connection.id, "letter");
@@ -144,7 +98,7 @@ describe("letters", () => {
   });
 
   it("rejects plaintext letter fields", async () => {
-    const { ac, bc } = await setupConnectedPair();
+    const { ac, bc } = await setupConnectedPair(t.pool);
     const peerId = (await ac.connections.list())[0]!.peer!.userId;
     void bc;
     await expectCode(ac.letters.send({ recipientId: peerId, title: "plaintext", body: "plaintext" }), "BAD_REQUEST");
@@ -153,7 +107,7 @@ describe("letters", () => {
 
 describe("gallery", () => {
   it("restricts the shared gallery to connection members", async () => {
-    const { a, bc, cc, ringA, ringB, connection } = await setupConnectedPair();
+    const { a, bc, cc, ringA, ringB, connection } = await setupConnectedPair(t.pool);
     const galleryKey = connectionPurposeKey(ringA, ringB.publicKey, connection.id, "gallery");
     const caption = enc(galleryKey, "gallery", "sunset");
     const photoId = randomUUID();
@@ -203,7 +157,7 @@ describe("invites meant for someone else", () => {
 
 describe("profiles, keys, and verification gating", () => {
   it("hides strangers' profiles and public keys", async () => {
-    const { a, b, ac, bc, cc, ringA } = await setupConnectedPair();
+    const { a, b, ac, bc, cc, ringA } = await setupConnectedPair(t.pool);
     void b;
     const peer = await bc.profile.get({ userId: a.id });
     expect(peer?.identityPublicKey).toBe(ringA.publicKey);
@@ -220,7 +174,7 @@ describe("profiles, keys, and verification gating", () => {
   });
 
   it("revokes shared access when the connection is removed", async () => {
-    const { ac, bc, ringA, ringB, connection } = await setupConnectedPair();
+    const { ac, bc, ringA, ringB, connection } = await setupConnectedPair(t.pool);
     const chatA = connectionPurposeKey(ringA, ringB.publicKey, connection.id, "chat");
     const conv = await ac.conversations.ensurePrivate({ connectionId: connection.id });
     await ac.chat.send({ conversationId: conv.conversationId, body: enc(chatA, "chat", "hi") });

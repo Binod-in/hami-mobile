@@ -66,3 +66,33 @@ export function __clearRealtime(): void {
   messageTopics.clear();
   readTopics.clear();
 }
+
+/**
+ * Shared subscription loop: buffers events published while the consumer is
+ * busy, yields them in order, and unsubscribes when the client goes away.
+ */
+export async function* channel<T>(
+  subscribe: (listener: (value: T) => void) => () => void,
+  signal?: AbortSignal,
+): AsyncGenerator<T> {
+  const queue: T[] = [];
+  let notify: (() => void) | null = null;
+  const unsubscribe = subscribe((value) => {
+    queue.push(value);
+    notify?.();
+  });
+  signal?.addEventListener("abort", unsubscribe, { once: true });
+  try {
+    while (!signal?.aborted) {
+      let next: T | undefined;
+      while ((next = queue.shift()) !== undefined) yield next;
+      await new Promise<void>((resolve) => {
+        notify = resolve;
+        if (signal?.aborted) resolve();
+      });
+      notify = null;
+    }
+  } finally {
+    unsubscribe();
+  }
+}

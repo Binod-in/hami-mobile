@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { takeLastMailboxCode } from "../server/auth/mailer";
 import { INVALID_CREDENTIALS } from "../server/routers/auth";
+import { expectCode } from "./helpers/expect";
 import { callerForUser, insertTestUser, setupTestDb, teardownTestDb, type TestContext } from "./helpers/pgmem";
 
 let t: TestContext;
@@ -15,17 +16,6 @@ afterEach(async () => {
 
 function anonymous() {
   return callerForUser({ id: "00000000-0000-0000-0000-000000000000", openId: "anon", email: null }).caller;
-}
-
-async function expectCode(promise: Promise<unknown>, code: string): Promise<string> {
-  try {
-    await promise;
-  } catch (error) {
-    const actual = (error as { code?: string }).code;
-    expect(actual).toBe(code);
-    return (error as Error).message;
-  }
-  throw new Error(`expected ${code} but the call succeeded`);
 }
 
 describe("registration", () => {

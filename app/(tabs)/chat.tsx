@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, FlatList, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
@@ -14,9 +13,10 @@ import {
   encryptText,
   HamiCryptoError,
   isUnlocked,
-  sniffImageMimeType,
 } from "@/lib/hami-crypto";
-import { base64ToBytes, bytesToBase64 } from "@/shared/crypto";
+import { decodeAndValidateImage, pickImageFile } from "@/lib/media-picker";
+import { bytesToBase64 } from "@/shared/crypto";
+import { initialsFor } from "@/lib/utils";
 import { isRealtimeAvailable, trpc } from "@/lib/trpc";
 
 type DecryptedMessage = {
@@ -87,6 +87,8 @@ export default function ChatScreen() {
 
   const cryptoReady = e2eeStatus === "ready" && isUnlocked();
   const needsPeerKey = Boolean(connection) && !peerKey;
+  const connId = connection?.id ?? null;
+  const connPeer = connection ? peerKey : null;
   const subEnabled = Boolean(conversationId) && cryptoReady && realtimeOn;
 
   trpc.chat.onMessage.useSubscription(
@@ -156,9 +158,7 @@ export default function ChatScreen() {
         try {
           const response = await fetch(attachment.url);
           const buffer = await response.arrayBuffer();
-          const keyConnection = connection?.id ?? null;
-          const keyPeer = connection ? peerKey : null;
-          const plaintext = decryptMedia(keyConnection, keyPeer, new Uint8Array(buffer), attachment.wrappedDek);
+          const plaintext = decryptMedia(connId, connPeer, new Uint8Array(buffer), attachment.wrappedDek);
           const uri = `data:${attachment.mimeType};base64,${bytesToBase64(plaintext)}`;
           if (!cancelled) setImageCache((current) => ({ ...current, [row.id]: uri }));
         } catch {
@@ -170,7 +170,7 @@ export default function ChatScreen() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, cryptoReady, connection?.id, peerKey]);
+  }, [rows, cryptoReady, connId, connPeer]);
 
   const messages = useMemo<DecryptedMessage[]>(() => {
     return rows.map((row) => {
@@ -183,7 +183,7 @@ export default function ChatScreen() {
       let locked = false;
       if (row.body) {
         try {
-          text = decryptText(connection?.id ?? null, connection ? peerKey : null, "chat", row.body);
+          text = decryptText(connId, connPeer, "chat", row.body);
         } catch (error) {
           if (error instanceof HamiCryptoError) {
             text = "Couldn't decrypt this message.";
@@ -200,7 +200,7 @@ export default function ChatScreen() {
       }
       return { ...base, text, locked, imageUri, imagePending };
     });
-  }, [rows, cryptoReady, connection, peerKey, userId, imageCache, peerLastReadAt]);
+  }, [rows, cryptoReady, connId, connPeer, userId, imageCache, peerLastReadAt]);
 
   const filteredMessages = useMemo(
     () => (query.trim() ? messages.filter((message) => (message.text ?? "").toLowerCase().includes(query.toLowerCase())) : messages),
@@ -215,7 +215,7 @@ export default function ChatScreen() {
     if (!body || !conversationId || !canSend) return;
     setDraft("");
     try {
-      const envelope = encryptText(connection?.id ?? null, connection ? peerKey : null, "chat", body);
+      const envelope = encryptText(connId, connPeer, "chat", body);
       await sendMutation.mutateAsync({ conversationId, body: envelope });
     } catch {
       setDraft(body);
@@ -225,26 +225,20 @@ export default function ChatScreen() {
 
   const pickImage = async () => {
     if (!conversationId || !canSend) return;
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, quality: 0.82, base64: true });
-    const assets = !result.canceled ? result.assets : null;
-    const pickedBase64 = assets?.[0]?.base64;
-    if (!pickedBase64 || !assets?.[0]) return;
-    const asset = assets[0];
-    let bytes: Uint8Array;
+    const picked = await pickImageFile({ base64: true });
+    if (!picked?.base64) return;
+    let validated: { bytes: Uint8Array; mimeType: "image/jpeg" | "image/png" | "image/webp" };
     try {
-      bytes = base64ToBytes(pickedBase64);
-    } catch {
-      Alert.alert("Image not sent", "That file could not be read.");
+      validated = decodeAndValidateImage(picked.base64, 10_000_000, "image");
+    } catch (error) {
+      Alert.alert("Image not sent", error instanceof Error ? error.message : "That file could not be read.");
       return;
     }
-    const sniffed = sniffImageMimeType(bytes);
-    if (!sniffed || bytes.byteLength > 10_000_000) {
-      Alert.alert("Image not sent", "Choose a JPEG, PNG, or WebP image smaller than 10 MB.");
-      return;
-    }
+    const { bytes, mimeType: sniffed } = validated;
+    const asset = { width: picked.width, height: picked.height };
     setSendingImage(true);
     try {
-      const encrypted = encryptMedia(connection?.id ?? null, connection ? peerKey : null, bytes);
+      const encrypted = encryptMedia(connId, connPeer, bytes);
       await sendImageMutation.mutateAsync({
         conversationId,
         base64: bytesToBase64(encrypted.ciphertext),
@@ -253,7 +247,7 @@ export default function ChatScreen() {
         wrappedDek: encrypted.wrappedDek,
         width: asset.width,
         height: asset.height,
-        body: draft.trim() ? encryptText(connection?.id ?? null, connection ? peerKey : null, "chat", draft.trim()) : null,
+        body: draft.trim() ? encryptText(connId, connPeer, "chat", draft.trim()) : null,
       });
       setDraft("");
     } catch {
@@ -263,7 +257,7 @@ export default function ChatScreen() {
     }
   };
 
-  return <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}><KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={8}><View style={styles.headerRow}><ScreenTitle eyebrow="PRIVATE CONVERSATION" title="Chat" subtitle="Just the two of you" /><View style={styles.headerActions}><IconButton name="magnifyingglass" accessibilityLabel="Search messages" onPress={() => setSearchOpen((value) => !value)} /><IconButton name="ellipsis" accessibilityLabel="Chat options" onPress={() => {}} /></View></View><View style={[styles.personBar, { borderColor: colors.border, backgroundColor: colors.surface }]}><Avatar initials={connection?.peer ? (connection.peer.displayName || "SP").slice(0, 2).toUpperCase() : (profile?.displayName || "YO").slice(0, 2).toUpperCase()} size={42} online /><View style={styles.personCopy}><Text style={[styles.personName, { color: colors.foreground }]}>{partnerName}</Text><Text style={[styles.personStatus, { color: colors.success }]}>{!cryptoReady ? "Locked on this device" : needsPeerKey ? "Waiting for your partner" : "End-to-end encrypted"}</Text></View><View style={[styles.privatePill, { backgroundColor: "#F5E8E7" }]}><Text style={[styles.privateText, { color: colors.primary }]}>Private</Text></View></View>{!cryptoReady ? <Pressable onPress={() => router.push("/restore-keys")} style={[styles.lockedBanner, { backgroundColor: "#F4EBD8", borderColor: colors.warning }]}><Text style={[styles.lockedText, { color: colors.foreground }]}>Unlock with your recovery phrase to read and send messages.</Text></Pressable> : null}{needsPeerKey && cryptoReady ? <View style={[styles.lockedBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}><Text style={[styles.lockedText, { color: colors.muted }]}>Your partner is still setting up encryption. You can chat once they finish.</Text></View> : null}{searchOpen ? <View style={[styles.searchBar, { backgroundColor: colors.surface, borderColor: colors.border }]}><IconButton name="magnifyingglass" accessibilityLabel="Search" /><TextInput value={query} onChangeText={setQuery} placeholder="Search this conversation" placeholderTextColor={colors.muted} style={[styles.searchInput, { color: colors.foreground }]} autoFocus /></View> : null}<FlatList data={filteredMessages} keyExtractor={(item) => item.id} renderItem={({ item }) => <Bubble message={item} />} contentContainerStyle={styles.messageList} showsVerticalScrollIndicator={false} ListHeaderComponent={<View style={styles.dateDivider}><View style={[styles.divider, { backgroundColor: colors.border }]} /><Text style={[styles.dateLabel, { color: colors.muted }]}>TODAY</Text><View style={[styles.divider, { backgroundColor: colors.border }]} /></View>} ListEmptyComponent={<View style={styles.empty}><Text style={styles.emptyGlyph}>⌕</Text><Text style={[styles.emptyTitle, { color: colors.foreground }]}>No messages yet</Text><Text style={[styles.emptyBody, { color: colors.muted }]}>Send a note or share a photo to start your private conversation.</Text></View>} /><View style={styles.composerRow}><IconButton name="plus" accessibilityLabel="Share an image" onPress={pickImage} /><TextInput value={draft} onChangeText={setDraft} placeholder={sendingImage ? "Sending image…" : "Write something..."} placeholderTextColor={colors.muted} style={[styles.composerInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.foreground }]} onSubmitEditing={send} returnKeyType="send" editable={!sendingImage && canSend} /><Pressable onPress={send} accessibilityRole="button" accessibilityLabel="Send message" style={({ pressed }) => [styles.sendButton, { backgroundColor: draft.trim() && !sendMutation.isPending && canSend ? colors.primary : colors.border }, pressed && styles.pressed]}><Text style={styles.sendGlyph}>↑</Text></Pressable></View></KeyboardAvoidingView></ScreenContainer>;
+  return <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}><KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={8}><View style={styles.headerRow}><ScreenTitle eyebrow="PRIVATE CONVERSATION" title="Chat" subtitle="Just the two of you" /><View style={styles.headerActions}><IconButton name="magnifyingglass" accessibilityLabel="Search messages" onPress={() => setSearchOpen((value) => !value)} /><IconButton name="ellipsis" accessibilityLabel="Chat options" onPress={() => {}} /></View></View><View style={[styles.personBar, { borderColor: colors.border, backgroundColor: colors.surface }]}><Avatar initials={initialsFor(connection?.peer ? connection.peer.displayName || "SP" : profile?.displayName || "YO", "YO")} size={42} online /><View style={styles.personCopy}><Text style={[styles.personName, { color: colors.foreground }]}>{partnerName}</Text><Text style={[styles.personStatus, { color: colors.success }]}>{!cryptoReady ? "Locked on this device" : needsPeerKey ? "Waiting for your partner" : "End-to-end encrypted"}</Text></View><View style={[styles.privatePill, { backgroundColor: "#F5E8E7" }]}><Text style={[styles.privateText, { color: colors.primary }]}>Private</Text></View></View>{!cryptoReady ? <Pressable onPress={() => router.push("/restore-keys")} style={[styles.lockedBanner, { backgroundColor: "#F4EBD8", borderColor: colors.warning }]}><Text style={[styles.lockedText, { color: colors.foreground }]}>Unlock with your recovery phrase to read and send messages.</Text></Pressable> : null}{needsPeerKey && cryptoReady ? <View style={[styles.lockedBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}><Text style={[styles.lockedText, { color: colors.muted }]}>Your partner is still setting up encryption. You can chat once they finish.</Text></View> : null}{searchOpen ? <View style={[styles.searchBar, { backgroundColor: colors.surface, borderColor: colors.border }]}><IconButton name="magnifyingglass" accessibilityLabel="Search" /><TextInput value={query} onChangeText={setQuery} placeholder="Search this conversation" placeholderTextColor={colors.muted} style={[styles.searchInput, { color: colors.foreground }]} autoFocus /></View> : null}<FlatList data={filteredMessages} keyExtractor={(item) => item.id} renderItem={({ item }) => <Bubble message={item} />} contentContainerStyle={styles.messageList} showsVerticalScrollIndicator={false} ListHeaderComponent={<View style={styles.dateDivider}><View style={[styles.divider, { backgroundColor: colors.border }]} /><Text style={[styles.dateLabel, { color: colors.muted }]}>TODAY</Text><View style={[styles.divider, { backgroundColor: colors.border }]} /></View>} ListEmptyComponent={<View style={styles.empty}><Text style={styles.emptyGlyph}>⌕</Text><Text style={[styles.emptyTitle, { color: colors.foreground }]}>No messages yet</Text><Text style={[styles.emptyBody, { color: colors.muted }]}>Send a note or share a photo to start your private conversation.</Text></View>} /><View style={styles.composerRow}><IconButton name="plus" accessibilityLabel="Share an image" onPress={pickImage} /><TextInput value={draft} onChangeText={setDraft} placeholder={sendingImage ? "Sending image…" : "Write something..."} placeholderTextColor={colors.muted} style={[styles.composerInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.foreground }]} onSubmitEditing={send} returnKeyType="send" editable={!sendingImage && canSend} /><Pressable onPress={send} accessibilityRole="button" accessibilityLabel="Send message" style={({ pressed }) => [styles.sendButton, { backgroundColor: draft.trim() && !sendMutation.isPending && canSend ? colors.primary : colors.border }, pressed && styles.pressed]}><Text style={styles.sendGlyph}>↑</Text></Pressable></View></KeyboardAvoidingView></ScreenContainer>;
 }
 
 const styles = StyleSheet.create({

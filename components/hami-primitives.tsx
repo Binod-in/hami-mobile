@@ -1,4 +1,4 @@
-import { Image, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import type { ReactNode } from "react";
 import { IconSymbol, type IconSymbolName } from "@/components/ui/icon-symbol";
 import { useColors } from "@/hooks/use-colors";
@@ -66,6 +66,74 @@ export function PrimaryButton({ label, onPress, icon }: { label: string; onPress
   );
 }
 
+export function BottomSheet({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const colors = useColors();
+  return (
+    <View style={styles.sheetBackdrop}>
+      <View style={[styles.sheet, { backgroundColor: colors.background }, style]}>
+        <View style={styles.sheetHandle} />
+        {children}
+      </View>
+    </View>
+  );
+}
+
+export function SheetHeader({ eyebrow, title, onClose, style }: { eyebrow: string; title: string; onClose: () => void; style?: StyleProp<ViewStyle> }) {
+  const colors = useColors();
+  return (
+    <View style={[styles.sheetHeaderRow, style]}>
+      <View>
+        <Text style={[styles.sheetEyebrow, { color: colors.primary }]}>{eyebrow}</Text>
+        <Text style={[styles.sheetTitle, { color: colors.foreground }]}>{title}</Text>
+      </View>
+      <IconButton name="xmark" accessibilityLabel="Close" onPress={onClose} />
+    </View>
+  );
+}
+
+export function BackHeader({ eyebrow, title, subtitle, onBack, titleSize = 28, eyebrowMb = 6, subtitleMt = 8 }: {
+  eyebrow: string;
+  title: string;
+  subtitle?: string;
+  onBack: () => void;
+  titleSize?: number;
+  eyebrowMb?: number;
+  subtitleMt?: number;
+}) {
+  const colors = useColors();
+  return (
+    <View style={styles.backHeader}>
+      <IconButton name="chevron.left" accessibilityLabel="Go back" onPress={onBack} />
+      <View style={styles.backHeaderCopy}>
+        <Text style={[styles.backEyebrow, { color: colors.primary, marginBottom: eyebrowMb }]}>{eyebrow}</Text>
+        <Text style={[styles.backTitle, { color: colors.foreground, fontSize: titleSize, lineHeight: titleSize + 5 }]}>{title}</Text>
+        {subtitle ? <Text style={[styles.backSubtitle, { color: colors.muted, marginTop: subtitleMt }]}>{subtitle}</Text> : null}
+      </View>
+      <View style={{ width: 42 }} />
+    </View>
+  );
+}
+
+export function MoodOption({ label, emoji, selected, onPress, style, emojiStyle }: {
+  label: string;
+  emoji: string;
+  selected: boolean;
+  onPress: () => void;
+  style?: StyleProp<ViewStyle>;
+  emojiStyle?: StyleProp<TextStyle>;
+}) {
+  const colors = useColors();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.moodOption, { backgroundColor: selected ? "#F5E1E5" : colors.surface, borderColor: selected ? colors.primary : colors.border }, style]}
+    >
+      <Text style={[styles.moodOptionEmoji, emojiStyle]}>{emoji}</Text>
+      <Text style={[styles.moodOptionText, { color: colors.foreground }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 export function ScreenTitle({ eyebrow, title, subtitle, right }: { eyebrow?: string; title: string; subtitle?: string; right?: ReactNode }) {
   const colors = useColors();
   return (
@@ -94,6 +162,20 @@ export const styles = StyleSheet.create({
   pillText: { fontSize: 11, fontWeight: "800", letterSpacing: 0.2 },
   primaryButton: { minHeight: 50, borderRadius: 18, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 20 },
   primaryButtonText: { color: "#FFF9F7", fontSize: 15, fontWeight: "800" },
+  sheetBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(36, 23, 29, 0.36)" },
+  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: 34 },
+  sheetHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: "#D8C4C7", alignSelf: "center", marginBottom: 18 },
+  sheetHeaderRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 17 },
+  sheetEyebrow: { fontSize: 10, letterSpacing: 1.5, fontWeight: "800", marginBottom: 5 },
+  sheetTitle: { fontSize: 25, fontWeight: "800", letterSpacing: -0.5 },
+  backHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" },
+  backHeaderCopy: { flex: 1, marginHorizontal: 10 },
+  backEyebrow: { fontSize: 10, fontWeight: "800", letterSpacing: 1.5 },
+  backTitle: { fontWeight: "800" },
+  backSubtitle: { fontSize: 13, lineHeight: 19 },
+  moodOption: { borderRadius: 15, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  moodOptionEmoji: { fontSize: 20, marginBottom: 4 },
+  moodOptionText: { fontSize: 10, fontWeight: "700" },
   screenTitleRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 18 },
   screenTitleCopy: { flex: 1, paddingRight: 12 },
   eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1.8, marginBottom: 8 },

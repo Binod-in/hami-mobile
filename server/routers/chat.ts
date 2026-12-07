@@ -6,7 +6,7 @@ import { dbProcedure, mediaProcedure, router, toTRPCErrorFromUnknown } from "../
 import { requireConversationMember } from "../authz";
 import * as db from "../db";
 import { checkRateLimit, rateLimitKey } from "../rateLimit";
-import { publishMessage, publishRead, subscribeMessages, subscribeReads } from "../realtime";
+import { channel, publishMessage, publishRead, subscribeMessages, subscribeReads } from "../realtime";
 import {
   assertMediaKey,
   getMediaDownloadUrl,
@@ -151,25 +151,7 @@ export const chatRouter = router({
     } catch (error) {
       throw toTRPCErrorFromUnknown(error);
     }
-    const queue: unknown[] = [];
-    let notify: (() => void) | null = null;
-    const unsubscribe = subscribeMessages(input.conversationId, (message) => {
-      queue.push(message);
-      notify?.();
-    });
-    signal?.addEventListener("abort", unsubscribe, { once: true });
-    try {
-      while (!signal?.aborted) {
-        while (queue.length > 0) yield queue.shift();
-        await new Promise<void>((resolve) => {
-          notify = resolve;
-          if (signal?.aborted) resolve();
-        });
-        notify = null;
-      }
-    } finally {
-      unsubscribe();
-    }
+    yield* channel<unknown>((listener) => subscribeMessages(input.conversationId, listener), signal);
   }),
 
   onRead: dbProcedure.input(z.object({ conversationId: z.string().uuid() })).subscription(async function* ({ ctx, input, signal }) {
@@ -179,25 +161,9 @@ export const chatRouter = router({
     } catch (error) {
       throw toTRPCErrorFromUnknown(error);
     }
-    const queue: Array<{ userId: string; lastReadAt: Date }> = [];
-    let notify: (() => void) | null = null;
-    const unsubscribe = subscribeReads(input.conversationId, (event) => {
-      queue.push(event);
-      notify?.();
-    });
-    signal?.addEventListener("abort", unsubscribe, { once: true });
-    try {
-      while (!signal?.aborted) {
-        let next: { userId: string; lastReadAt: Date } | undefined;
-        while ((next = queue.shift()) !== undefined) yield next;
-        await new Promise<void>((resolve) => {
-          notify = resolve;
-          if (signal?.aborted) resolve();
-        });
-        notify = null;
-      }
-    } finally {
-      unsubscribe();
-    }
+    yield* channel<{ userId: string; lastReadAt: Date }>(
+      (listener) => subscribeReads(input.conversationId, listener),
+      signal,
+    );
   }),
 });

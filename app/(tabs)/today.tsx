@@ -2,8 +2,9 @@ import { useMemo, useState } from "react";
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { ScreenContainer } from "@/components/screen-container";
-import { Avatar, IconButton, PrimaryButton, ScreenTitle, SectionHeading, Surface } from "@/components/hami-primitives";
-import { moodOptions, useHami, type Mood, type DailyUpdate } from "@/lib/hami-context";
+import { Avatar, BottomSheet, IconButton, MoodOption, PrimaryButton, ScreenTitle, SectionHeading, SheetHeader, Surface } from "@/components/hami-primitives";
+import { moodOptions, useHami, type DailyUpdate } from "@/lib/hami-context";
+import { useMomentComposer } from "@/hooks/use-moment-composer";
 import { useColors } from "@/hooks/use-colors";
 
 function TimelineItem({ item, isLast }: { item: DailyUpdate; isLast: boolean }) {
@@ -28,18 +29,10 @@ export default function TodayScreen() {
   const colors = useColors();
   const { updates, addUpdate } = useHami();
   const [composerOpen, setComposerOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [detail, setDetail] = useState("");
-  const [selectedMood, setSelectedMood] = useState<Mood>(moodOptions[0]);
+  const { title, setTitle, detail, setDetail, selectedMood, setSelectedMood, saveMoment } = useMomentComposer();
   const today = useMemo(() => new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(new Date()), []);
 
-  const saveUpdate = () => {
-    if (!title.trim()) return;
-    addUpdate(title.trim(), detail.trim() || "A little moment from today.", selectedMood);
-    setTitle("");
-    setDetail("");
-    setComposerOpen(false);
-  };
+  const saveUpdate = () => saveMoment(addUpdate, () => setComposerOpen(false));
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}>
@@ -60,12 +53,13 @@ export default function TodayScreen() {
       />
 
       <Modal visible={composerOpen} animationType="slide" transparent onRequestClose={() => setComposerOpen(false)}>
-        <View style={styles.modalBackdrop}><View style={[styles.sheet, { backgroundColor: colors.background }]}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Text style={[styles.sheetEyebrow, { color: colors.primary }]}>ADD TO TODAY</Text><Text style={[styles.sheetTitle, { color: colors.foreground }]}>A small moment</Text></View><IconButton name="xmark" accessibilityLabel="Close" onPress={() => setComposerOpen(false)} /></View>
+        <BottomSheet>
+          <SheetHeader eyebrow="ADD TO TODAY" title="A small moment" onClose={() => setComposerOpen(false)} />
           <TextInput value={title} onChangeText={setTitle} placeholder="What happened?" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} returnKeyType="next" />
           <TextInput value={detail} onChangeText={setDetail} placeholder="Add a little detail (optional)" placeholderTextColor={colors.muted} multiline style={[styles.textArea, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} />
-          <Text style={[styles.fieldLabel, { color: colors.muted }]}>Your mood</Text><View style={styles.moodGrid}>{moodOptions.map((mood) => <Pressable key={mood.label} onPress={() => setSelectedMood(mood)} style={[styles.moodOption, { backgroundColor: selectedMood.label === mood.label ? "#F5E1E5" : colors.surface, borderColor: selectedMood.label === mood.label ? colors.primary : colors.border }]}><Text style={styles.moodEmoji}>{mood.emoji}</Text><Text style={[styles.moodText, { color: colors.foreground }]}>{mood.label}</Text></Pressable>)}</View>
+          <Text style={[styles.fieldLabel, { color: colors.muted }]}>Your mood</Text><View style={styles.moodGrid}>{moodOptions.map((mood) => <MoodOption key={mood.label} label={mood.label} emoji={mood.emoji} selected={selectedMood.label === mood.label} onPress={() => setSelectedMood(mood)} style={styles.moodOption} emojiStyle={styles.moodEmoji} />)}</View>
           <PrimaryButton label="Save moment" icon="checkmark" onPress={saveUpdate} />
-        </View></View>
+        </BottomSheet>
       </Modal>
     </ScreenContainer>
   );
@@ -98,17 +92,10 @@ const styles = StyleSheet.create({
   footerTitle: { fontSize: 13, fontWeight: "800" },
   footerText: { fontSize: 12, lineHeight: 18, marginTop: 4 },
   pressed: { opacity: 0.7, transform: [{ scale: 0.98 }] },
-  modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(36, 23, 29, 0.36)" },
-  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: 34 },
-  sheetHandle: { width: 42, height: 4, borderRadius: 2, backgroundColor: "#D8C4C7", alignSelf: "center", marginBottom: 18 },
-  sheetHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 17 },
-  sheetEyebrow: { fontSize: 10, letterSpacing: 1.5, fontWeight: "800", marginBottom: 5 },
-  sheetTitle: { fontSize: 25, fontWeight: "800", letterSpacing: -0.5 },
   input: { minHeight: 50, borderWidth: 1, borderRadius: 16, paddingHorizontal: 15, fontSize: 15, marginBottom: 10 },
   textArea: { minHeight: 90, borderWidth: 1, borderRadius: 16, paddingHorizontal: 15, paddingTop: 14, fontSize: 15, textAlignVertical: "top", marginBottom: 15 },
   fieldLabel: { fontSize: 12, fontWeight: "700", marginBottom: 10 },
   moodGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 19 },
-  moodOption: { width: "31.5%", minHeight: 58, borderRadius: 15, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  moodOption: { width: "31.5%", minHeight: 58 },
   moodEmoji: { fontSize: 19, marginBottom: 3 },
-  moodText: { fontSize: 10, fontWeight: "700" },
 });

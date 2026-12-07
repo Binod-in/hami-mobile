@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Pool as PgPool } from "pg";
 import { DataType, newDb } from "pg-mem";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { bytesToBase64Url, deriveIdentityKeypair, derivePersonalKey, generateRecoveryPhrase, seedFromPhrase } from "../../shared/crypto";
 import { appRouter } from "../../server/routers";
 import { setDbOverride } from "../../server/db";
 import * as schema from "../../drizzle/schema";
@@ -100,18 +101,30 @@ export async function teardownTestDb(pool: { end: () => Promise<void> | void }):
   await pool.end();
 }
 
-/** Creates verified users A+B (connected) and C (stranger) plus their private conversation. */
+export type TestRing = { seed: Uint8Array; publicKey: string; secretKey: Uint8Array; personal: Uint8Array };
+
+/** Creates verified users A+B (connected, keys published) and C (stranger) plus their private conversation. */
 export async function setupConnectedPair(pool: TestContext["pool"]) {
+  const makeRing = (): TestRing => {
+    const { phrase } = generateRecoveryPhrase();
+    const seed = seedFromPhrase(phrase);
+    const pair = deriveIdentityKeypair(seed);
+    return { seed, publicKey: bytesToBase64Url(pair.publicKey), secretKey: pair.secretKey, personal: derivePersonalKey(seed) };
+  };
   const a = await insertTestUser(pool, { email: "a-pair@example.com", verified: true });
   const b = await insertTestUser(pool, { email: "b-pair@example.com", verified: true });
   const c = await insertTestUser(pool, { email: "c-stranger@example.com", verified: true });
   const ac = callerForUser({ id: a.id, openId: `test:${a.id}`, email: a.email }).caller;
   const bc = callerForUser({ id: b.id, openId: `test:${b.id}`, email: b.email }).caller;
   const cc = callerForUser({ id: c.id, openId: `test:${c.id}`, email: c.email }).caller;
+  const ringA = makeRing();
+  const ringB = makeRing();
+  await ac.keys.publish({ publicKey: ringA.publicKey });
+  await bc.keys.publish({ publicKey: ringB.publicKey });
   const invite = await ac.connections.createInvite();
   const connection = await bc.connections.acceptInvite({ code: invite.code });
   const conv = await ac.conversations.ensurePrivate({ connectionId: connection.id });
-  return { a, b, c, ac, bc, cc, connection, conversationId: conv.conversationId };
+  return { a, b, c, ac, bc, cc, ringA, ringB, connection, conversationId: conv.conversationId };
 }
 
 /** Inserts a user row directly (fast path for tests that don't exercise registration). */

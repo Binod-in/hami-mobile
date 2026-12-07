@@ -1,9 +1,8 @@
-import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
+import { createTRPCProxyClient } from "@trpc/client";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
-import superjson from "superjson";
 import type { AppRouter } from "@/server/routers";
-import { getApiBaseUrl } from "@/constants/oauth";
+import { apiHttpBatchLink } from "@/lib/trpc-links";
 
 export type SafeUser = {
   id: string;
@@ -104,15 +103,7 @@ export function setSessionExpiredHandler(fn: (() => void) | null): void {
 
 function createVanillaClient() {
   return createTRPCProxyClient<AppRouter>({
-    links: [
-      httpBatchLink({
-        url: `${getApiBaseUrl()}/api/trpc`,
-        transformer: superjson,
-        fetch(url, options) {
-          return fetch(url, { ...options, credentials: "include" });
-        },
-      }),
-    ],
+    links: [apiHttpBatchLink(() => null)],
   });
 }
 
