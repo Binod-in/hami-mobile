@@ -2,9 +2,11 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { conversationMembers, type MessageAttachment } from "../../drizzle/schema";
 import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
-import { dbProcedure, mediaProcedure, router } from "../_core/trpc";
+import { dbProcedure, mediaProcedure, router, toTRPCErrorFromUnknown } from "../_core/trpc";
 import { requireConversationMember } from "../authz";
 import * as db from "../db";
+import { checkRateLimit, rateLimitKey } from "../rateLimit";
+import { publishMessage, publishRead, subscribeMessages, subscribeReads } from "../realtime";
 import {
   assertMediaKey,
   getMediaDownloadUrl,
@@ -43,7 +45,12 @@ export const chatRouter = router({
   send: dbProcedure.input(z.object({
     body: ciphertextField(ENVELOPE_CT_LIMITS.chatBody),
     conversationId: z.string().uuid().optional(),
-  })).mutation(({ ctx, input }) => db.createTextMessage(ctx.user.id, input.body, input.conversationId)),
+  })).mutation(async ({ ctx, input }) => {
+    checkRateLimit(rateLimitKey("chat-send", ctx.user.id), 60, 60_000);
+    const created = await db.createTextMessage(ctx.user.id, input.body, input.conversationId);
+    publishMessage(created.conversationId, { ...created, attachment: null });
+    return created;
+  }),
 
   sendImage: mediaProcedure.input(z.object({
     body: ciphertextField(ENVELOPE_CT_LIMITS.chatBody).nullable().optional(),
@@ -55,6 +62,7 @@ export const chatRouter = router({
     height: z.number().int().positive().max(8000).optional(),
     conversationId: z.string().uuid().optional(),
   })).mutation(async ({ ctx, input }) => {
+    checkRateLimit(rateLimitKey("chat-image", ctx.user.id), 20, 60_000);
     const buffer = Buffer.from(input.base64, "base64");
     const upload = await putMediaObject({
       purpose: "chat",
@@ -72,7 +80,9 @@ export const chatRouter = router({
       height: input.height,
     }, input.conversationId);
     const url = await getMediaDownloadUrl(upload.key);
-    return { ...created, attachment: { ...created.attachment, url } };
+    const outgoing = { ...created, attachment: { ...created.attachment, url } };
+    publishMessage(created.conversationId, outgoing);
+    return outgoing;
   }),
 
   issueImageUploadUrl: mediaProcedure.input(z.object({
@@ -115,18 +125,79 @@ export const chatRouter = router({
       height: input.height,
     }, conversationId);
     const url = await getMediaDownloadUrl(input.storageKey);
-    return { ...created, attachment: { ...created.attachment, url } };
+    const outgoing = { ...created, attachment: { ...created.attachment, url } };
+    publishMessage(conversationId, outgoing);
+    return outgoing;
   }),
 
   markRead: dbProcedure.input(z.object({ conversationId: z.string().uuid() })).mutation(async ({ ctx, input }) => {
     const handle = await db.requireDb();
     await requireConversationMember(handle, input.conversationId, ctx.user.id);
+    const lastReadAt = new Date();
     await handle.update(conversationMembers)
-      .set({ lastReadAt: new Date() })
+      .set({ lastReadAt })
       .where(and(
         eq(conversationMembers.conversationId, input.conversationId),
         eq(conversationMembers.userId, ctx.user.id),
       ));
+    publishRead(input.conversationId, { userId: ctx.user.id, lastReadAt });
     return { success: true } as const;
+  }),
+
+  onMessage: dbProcedure.input(z.object({ conversationId: z.string().uuid() })).subscription(async function* ({ ctx, input, signal }) {
+    try {
+      const handle = await db.requireDb();
+      await requireConversationMember(handle, input.conversationId, ctx.user.id);
+    } catch (error) {
+      throw toTRPCErrorFromUnknown(error);
+    }
+    const queue: unknown[] = [];
+    let notify: (() => void) | null = null;
+    const unsubscribe = subscribeMessages(input.conversationId, (message) => {
+      queue.push(message);
+      notify?.();
+    });
+    signal?.addEventListener("abort", unsubscribe, { once: true });
+    try {
+      while (!signal?.aborted) {
+        while (queue.length > 0) yield queue.shift();
+        await new Promise<void>((resolve) => {
+          notify = resolve;
+          if (signal?.aborted) resolve();
+        });
+        notify = null;
+      }
+    } finally {
+      unsubscribe();
+    }
+  }),
+
+  onRead: dbProcedure.input(z.object({ conversationId: z.string().uuid() })).subscription(async function* ({ ctx, input, signal }) {
+    try {
+      const handle = await db.requireDb();
+      await requireConversationMember(handle, input.conversationId, ctx.user.id);
+    } catch (error) {
+      throw toTRPCErrorFromUnknown(error);
+    }
+    const queue: Array<{ userId: string; lastReadAt: Date }> = [];
+    let notify: (() => void) | null = null;
+    const unsubscribe = subscribeReads(input.conversationId, (event) => {
+      queue.push(event);
+      notify?.();
+    });
+    signal?.addEventListener("abort", unsubscribe, { once: true });
+    try {
+      while (!signal?.aborted) {
+        let next: { userId: string; lastReadAt: Date } | undefined;
+        while ((next = queue.shift()) !== undefined) yield next;
+        await new Promise<void>((resolve) => {
+          notify = resolve;
+          if (signal?.aborted) resolve();
+        });
+        notify = null;
+      }
+    } finally {
+      unsubscribe();
+    }
   }),
 });

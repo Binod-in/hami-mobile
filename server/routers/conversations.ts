@@ -14,6 +14,7 @@ export type ConversationSummary = {
   peers: Array<PeerSummary | null>;
   lastMessage: { id: string; senderId: string; body: string | null; kind: "text" | "image"; createdAt: Date } | null;
   unreadCount: number;
+  readStates: Array<{ userId: string; lastReadAt: Date | null }>;
 };
 
 export const conversationsRouter = router({
@@ -28,7 +29,7 @@ export const conversationsRouter = router({
       .where(eq(conversationMembers.userId, ctx.user.id))
       .orderBy(desc(conversations.updatedAt));
     return Promise.all(memberships.map(async (row): Promise<ConversationSummary> => {
-      const members = await db.select({ userId: conversationMembers.userId })
+      const members = await db.select({ userId: conversationMembers.userId, lastReadAt: conversationMembers.lastReadAt })
         .from(conversationMembers)
         .where(eq(conversationMembers.conversationId, row.conversationId));
       const peers = await Promise.all(
@@ -59,6 +60,7 @@ export const conversationsRouter = router({
         peers,
         lastMessage: last[0] ?? null,
         unreadCount: unread.length,
+        readStates: members.map((member) => ({ userId: member.userId, lastReadAt: member.lastReadAt })),
       };
     }));
   }),

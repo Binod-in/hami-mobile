@@ -17,7 +17,7 @@ import {
   sniffImageMimeType,
 } from "@/lib/hami-crypto";
 import { base64ToBytes, bytesToBase64 } from "@/shared/crypto";
-import { trpc } from "@/lib/trpc";
+import { isRealtimeAvailable, trpc } from "@/lib/trpc";
 
 type DecryptedMessage = {
   id: string;
@@ -27,11 +27,12 @@ type DecryptedMessage = {
   locked: boolean;
   imageUri: string | null;
   imagePending: boolean;
+  readByPeer: boolean;
 };
 
 function Bubble({ message }: { message: DecryptedMessage }) {
   const colors = useColors();
-  return <View style={[styles.bubbleRow, message.fromMe && styles.bubbleRowMe]}><>{!message.fromMe ? <Avatar initials="SP" size={30} online /> : null}</><View style={[styles.bubble, message.fromMe ? { backgroundColor: colors.primary } : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}>{message.imagePending ? <Text style={[styles.bubbleText, { color: message.fromMe ? "#FFF9F7" : colors.muted }]}>Decrypting photo…</Text> : null}{message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.messageImage} resizeMode="cover" /> : null}{message.text ? <Text style={[styles.bubbleText, { color: message.fromMe ? "#FFF9F7" : colors.foreground }]}>{message.text}</Text> : null}<View style={styles.bubbleMeta}><Text style={[styles.bubbleTime, { color: message.fromMe ? "#EBC5CD" : colors.muted }]}>{message.time}</Text>{message.fromMe ? <Text style={[styles.read, { color: "#F6B5C3" }]}>✓✓</Text> : null}</View></View></View>;
+  return <View style={[styles.bubbleRow, message.fromMe && styles.bubbleRowMe]}><>{!message.fromMe ? <Avatar initials="SP" size={30} online /> : null}</><View style={[styles.bubble, message.fromMe ? { backgroundColor: colors.primary } : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}>{message.imagePending ? <Text style={[styles.bubbleText, { color: message.fromMe ? "#FFF9F7" : colors.muted }]}>Decrypting photo…</Text> : null}{message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.messageImage} resizeMode="cover" /> : null}{message.text ? <Text style={[styles.bubbleText, { color: message.fromMe ? "#FFF9F7" : colors.foreground }]}>{message.text}</Text> : null}<View style={styles.bubbleMeta}><Text style={[styles.bubbleTime, { color: message.fromMe ? "#EBC5CD" : colors.muted }]}>{message.time}</Text>{message.fromMe ? <Text style={[styles.read, { color: message.readByPeer ? "#F6B5C3" : "#EBC5CD" }]}>✓✓</Text> : null}</View></View></View>;
 }
 
 export default function ChatScreen() {
@@ -43,6 +44,7 @@ export default function ChatScreen() {
   const [query, setQuery] = useState("");
   const [sendingImage, setSendingImage] = useState(false);
   const [imageCache, setImageCache] = useState<Record<string, string | null>>({});
+  const [peerLastReadAt, setPeerLastReadAt] = useState<Date | null>(null);
   const lastReadRef = useRef<string | null>(null);
 
   const connectionsQuery = trpc.connections.list.useQuery(undefined, { refetchOnWindowFocus: false });
@@ -69,30 +71,81 @@ export default function ChatScreen() {
   }, [conversationsQuery.data, targetConversation, connection?.id]);
 
   const conversationId = targetConversation?.id;
+  const realtimeOn = isRealtimeAvailable();
   const remoteQuery = trpc.chat.list.useQuery(
     { conversationId: conversationId ?? "" },
-    { enabled: Boolean(conversationId), refetchInterval: 4000, refetchOnWindowFocus: true },
+    { enabled: Boolean(conversationId), refetchInterval: realtimeOn ? 30000 : 4000, refetchOnWindowFocus: true },
   );
   const utils = trpc.useUtils();
   const sendMutation = trpc.chat.send.useMutation({ onSuccess: () => utils.chat.list.invalidate() });
   const sendImageMutation = trpc.chat.sendImage.useMutation({ onSuccess: () => utils.chat.list.invalidate() });
   const markRead = trpc.chat.markRead.useMutation();
 
+  type RemoteRow = NonNullable<typeof remoteQuery.data>[number];
+  const [liveExtras, setLiveExtras] = useState<RemoteRow[]>([]);
+  const convergeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const cryptoReady = e2eeStatus === "ready" && isUnlocked();
   const needsPeerKey = Boolean(connection) && !peerKey;
+  const subEnabled = Boolean(conversationId) && cryptoReady && realtimeOn;
+
+  trpc.chat.onMessage.useSubscription(
+    { conversationId: conversationId ?? "" },
+    {
+      enabled: subEnabled,
+      onData: (message) => {
+        const row = message as unknown as RemoteRow;
+        setLiveExtras((current) => (current.some((item) => item.id === row.id) ? current : [...current, row]));
+        if (convergeTimer.current) clearTimeout(convergeTimer.current);
+        convergeTimer.current = setTimeout(() => void utils.chat.list.invalidate(), 5000);
+      },
+      onError: () => void utils.chat.list.invalidate(),
+    },
+  );
+
+  trpc.chat.onRead.useSubscription(
+    { conversationId: conversationId ?? "" },
+    {
+      enabled: subEnabled,
+      onData: (event) => {
+        if (event.userId !== userId) setPeerLastReadAt(new Date(event.lastReadAt));
+      },
+    },
+  );
+
+  const rows = useMemo(() => {
+    const listed = remoteQuery.data ?? [];
+    const listedIds = new Set(listed.map((row) => row.id));
+    const fresh = liveExtras.filter((row) => !listedIds.has(row.id));
+    return [...listed, ...fresh].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || String(a.id).localeCompare(String(b.id)),
+    );
+  }, [remoteQuery.data, liveExtras]);
 
   useEffect(() => {
-    const rows = remoteQuery.data ?? [];
+    setLiveExtras((current) => {
+      if (current.length === 0) return current;
+      const listedIds = new Set((remoteQuery.data ?? []).map((row) => row.id));
+      const pruned = current.filter((row) => !listedIds.has(row.id));
+      return pruned.length === current.length ? current : pruned;
+    });
+  }, [remoteQuery.data]);
+
+  useEffect(() => {
+    const peerState = targetConversation?.readStates?.find((state) => state.userId !== userId);
+    if (peerState?.lastReadAt) setPeerLastReadAt(new Date(peerState.lastReadAt));
+  }, [targetConversation, userId]);
+
+  useEffect(() => {
     const latest = rows[rows.length - 1];
     if (conversationId && latest && lastReadRef.current !== latest.id) {
-      lastReadRef.current = latest.id;
+      lastReadRef.current = latest.id as string;
       markRead.mutate({ conversationId });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remoteQuery.data, conversationId]);
+  }, [rows, conversationId]);
 
   useEffect(() => {
-    const rows = remoteQuery.data ?? [];
     const pending = rows.filter((row) => row.attachment && row.attachment.url && imageCache[row.id] === undefined);
     if (pending.length === 0 || !cryptoReady) return;
     let cancelled = false;
@@ -117,13 +170,14 @@ export default function ChatScreen() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remoteQuery.data, cryptoReady, connection?.id, peerKey]);
+  }, [rows, cryptoReady, connection?.id, peerKey]);
 
   const messages = useMemo<DecryptedMessage[]>(() => {
-    const rows = remoteQuery.data ?? [];
     return rows.map((row) => {
       const time = new Date(row.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      const base = { id: String(row.id), fromMe: row.senderId === userId, time };
+      const fromMe = row.senderId === userId;
+      const readByPeer = Boolean(fromMe && peerLastReadAt && new Date(row.createdAt).getTime() <= peerLastReadAt.getTime());
+      const base = { id: String(row.id), fromMe, time, readByPeer };
       if (!cryptoReady) return { ...base, text: "Locked — restore your keys to read this.", locked: true, imageUri: null, imagePending: false };
       let text: string | null = null;
       let locked = false;
@@ -146,7 +200,7 @@ export default function ChatScreen() {
       }
       return { ...base, text, locked, imageUri, imagePending };
     });
-  }, [remoteQuery.data, cryptoReady, connection, peerKey, userId, imageCache]);
+  }, [rows, cryptoReady, connection, peerKey, userId, imageCache, peerLastReadAt]);
 
   const filteredMessages = useMemo(
     () => (query.trim() ? messages.filter((message) => (message.text ?? "").toLowerCase().includes(query.toLowerCase())) : messages),

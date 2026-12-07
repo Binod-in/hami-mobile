@@ -3,12 +3,18 @@ import express from "express";
 import helmet from "helmet";
 import { createServer } from "http";
 import net from "net";
+import { WebSocketServer } from "ws";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
+import { applyWSSHandler } from "@trpc/server/adapters/ws";
 import { registerOAuthRoutes } from "../auth/oauth";
 import { registerMediaRoutes } from "./mediaRoutes";
 import { isAllowedOrigin } from "./origins";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
+import { createWSContext } from "./wsContext";
+
+const WS_MAX_CONNECTION_MS = 55 * 60 * 1000;
+const WS_MAX_CONNECTIONS_PER_IP = 10;
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -82,6 +88,40 @@ async function startServer() {
   if (port !== preferredPort) {
     console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
   }
+
+  const wss = new WebSocketServer({ server });
+  const connectionsPerIp = new Map<string, number>();
+  wss.on("connection", (socket, req) => {
+    const ip = req.socket.remoteAddress ?? "unknown";
+    const current = (connectionsPerIp.get(ip) ?? 0) + 1;
+    connectionsPerIp.set(ip, current);
+    if (current > WS_MAX_CONNECTIONS_PER_IP) {
+      socket.close(4429, "Too many connections");
+      return;
+    }
+    const release = () => {
+      const left = (connectionsPerIp.get(ip) ?? 1) - 1;
+      if (left <= 0) connectionsPerIp.delete(ip);
+      else connectionsPerIp.set(ip, left);
+    };
+    socket.on("close", release);
+    socket.on("error", release);
+    const expiry = setTimeout(() => {
+      try {
+        socket.close(4401, "Reconnect to refresh the session");
+      } catch {
+        // Already gone.
+      }
+    }, WS_MAX_CONNECTION_MS);
+    expiry.unref?.();
+    socket.on("close", () => clearTimeout(expiry));
+  });
+  applyWSSHandler({
+    wss,
+    router: appRouter,
+    createContext: createWSContext,
+    keepAlive: { enabled: true, pingMs: 30_000, pongWaitMs: 10_000 },
+  });
 
   server.listen(port, () => {
     console.log(`[api] server listening on port ${port}`);

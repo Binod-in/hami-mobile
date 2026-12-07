@@ -59,22 +59,36 @@ function asHttpError(error: unknown): HttpErrorShape | null {
   return null;
 }
 
-/** Remaps an INTERNAL failure whose cause chain carries an HttpError to its explicit code. */
-function remapFromCause(error: TRPCError): TRPCError | null {
-  if (error.code !== "INTERNAL_SERVER_ERROR") return null;
-  const httpError = asHttpError(error.cause);
-  if (!httpError) return null;
-  if (httpError.name === "NotConfiguredError") {
-    return new TRPCError({ code: "PRECONDITION_FAILED", message: httpError.message, cause: error.cause });
-  }
-  const code = httpError.statusCode === 400 ? "BAD_REQUEST"
+type TRPCCode = "BAD_REQUEST" | "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "TOO_MANY_REQUESTS" | "INTERNAL_SERVER_ERROR" | "PRECONDITION_FAILED";
+
+function codeForHttpError(httpError: HttpErrorShape): TRPCCode {
+  if (httpError.name === "NotConfiguredError") return "PRECONDITION_FAILED";
+  return httpError.statusCode === 400 ? "BAD_REQUEST"
     : httpError.statusCode === 401 ? "UNAUTHORIZED"
     : httpError.statusCode === 403 ? "FORBIDDEN"
     : httpError.statusCode === 404 ? "NOT_FOUND"
     : httpError.statusCode === 409 ? "CONFLICT"
     : httpError.statusCode === 429 ? "TOO_MANY_REQUESTS"
     : "INTERNAL_SERVER_ERROR";
-  return new TRPCError({ code, message: httpError.message, cause: error.cause });
+}
+
+/**
+ * Converts backend errors to TRPCError directly. Subscription resolvers need
+ * this because their bodies run lazily, outside the mapping middleware.
+ */
+export function toTRPCErrorFromUnknown(error: unknown): TRPCError {
+  if (error instanceof TRPCError) return error;
+  const httpError = asHttpError(error);
+  if (httpError) return new TRPCError({ code: codeForHttpError(httpError), message: httpError.message, cause: error });
+  return new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Something went wrong", cause: error });
+}
+
+/** Remaps an INTERNAL failure whose cause chain carries an HttpError to its explicit code. */
+function remapFromCause(error: TRPCError): TRPCError | null {
+  if (error.code !== "INTERNAL_SERVER_ERROR") return null;
+  const httpError = asHttpError(error.cause);
+  if (!httpError) return null;
+  return new TRPCError({ code: codeForHttpError(httpError), message: httpError.message, cause: error.cause });
 }
 
 const requireDatabase = t.middleware(async (opts) => {

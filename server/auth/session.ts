@@ -1,5 +1,6 @@
 import type { CookieOptions, Request, Response } from "express";
 import { SignJWT, jwtVerify } from "jose";
+import type { IncomingHttpHeaders } from "node:http";
 import { getUserById } from "../db";
 import { UnauthorizedError } from "../../shared/_core/errors.js";
 import { ENV } from "../_core/env";
@@ -58,13 +59,22 @@ function parseCookies(header: string | undefined): Map<string, string> {
   return map;
 }
 
-export function getRequestCookie(req: Request, name: string): string | undefined {
-  return parseCookies(req.headers.cookie).get(name);
+/** Minimal request shape shared by Express requests and WebSocket upgrade requests. */
+export type AnyRequest = {
+  headers: IncomingHttpHeaders;
+  protocol?: string;
+  ip?: string;
+  socket?: { remoteAddress?: string };
+};
+
+export function getRequestCookie(req: AnyRequest, name: string): string | undefined {
+  const header = req.headers.cookie;
+  return parseCookies(typeof header === "string" ? header : undefined).get(name);
 }
 
 export type AuthMethod = "bearer" | "cookie";
 
-export async function authenticateHamiRequest(req: Request): Promise<{
+export async function authenticateHamiRequest(req: AnyRequest): Promise<{
   user: NonNullable<Awaited<ReturnType<typeof getUserById>>>;
   authMethod: AuthMethod;
 }> {
@@ -123,7 +133,7 @@ export function clearAuthCookies(res: Response, req: Request): void {
   res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(req, 0), maxAge: 0 });
 }
 
-export function requestOrigin(req: Request): string | null {
+export function requestOrigin(req: AnyRequest): string | null {
   const origin = req.headers.origin;
   if (typeof origin === "string" && origin.length > 0) return origin;
   const referer = req.headers.referer;

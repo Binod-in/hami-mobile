@@ -100,6 +100,20 @@ export async function teardownTestDb(pool: { end: () => Promise<void> | void }):
   await pool.end();
 }
 
+/** Creates verified users A+B (connected) and C (stranger) plus their private conversation. */
+export async function setupConnectedPair(pool: TestContext["pool"]) {
+  const a = await insertTestUser(pool, { email: "a-pair@example.com", verified: true });
+  const b = await insertTestUser(pool, { email: "b-pair@example.com", verified: true });
+  const c = await insertTestUser(pool, { email: "c-stranger@example.com", verified: true });
+  const ac = callerForUser({ id: a.id, openId: `test:${a.id}`, email: a.email }).caller;
+  const bc = callerForUser({ id: b.id, openId: `test:${b.id}`, email: b.email }).caller;
+  const cc = callerForUser({ id: c.id, openId: `test:${c.id}`, email: c.email }).caller;
+  const invite = await ac.connections.createInvite();
+  const connection = await bc.connections.acceptInvite({ code: invite.code });
+  const conv = await ac.conversations.ensurePrivate({ connectionId: connection.id });
+  return { a, b, c, ac, bc, cc, connection, conversationId: conv.conversationId };
+}
+
 /** Inserts a user row directly (fast path for tests that don't exercise registration). */
 export async function insertTestUser(
   pool: TestContext["pool"],
