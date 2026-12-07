@@ -1,8 +1,8 @@
-import { and, desc, eq, gt, ne } from "drizzle-orm";
+import { and, count, desc, eq, gt, ne } from "drizzle-orm";
 import { z } from "zod";
 import { conversationMembers, conversations, messages } from "../../drizzle/schema";
 import { dbProcedure, router } from "../_core/trpc";
-import { getPeerSummary, requireConnectionMember, type PeerSummary } from "../authz";
+import { cachedPeerSummaries, requireConnectionMember, type PeerSummary } from "../authz";
 import { getOrCreatePersonalConversation, requireDb } from "../db";
 
 export type ConversationSummary = {
@@ -28,12 +28,13 @@ export const conversationsRouter = router({
       .innerJoin(conversations, eq(conversations.id, conversationMembers.conversationId))
       .where(eq(conversationMembers.userId, ctx.user.id))
       .orderBy(desc(conversations.updatedAt));
+    const peerOf = cachedPeerSummaries(db);
     return Promise.all(memberships.map(async (row): Promise<ConversationSummary> => {
       const members = await db.select({ userId: conversationMembers.userId, lastReadAt: conversationMembers.lastReadAt })
         .from(conversationMembers)
         .where(eq(conversationMembers.conversationId, row.conversationId));
       const peers = await Promise.all(
-        members.filter((member) => member.userId !== ctx.user.id).map((member) => getPeerSummary(db, member.userId)),
+        members.filter((member) => member.userId !== ctx.user.id).map((member) => peerOf(member.userId)),
       );
       const last = await db.select({
         id: messages.id,
@@ -50,7 +51,7 @@ export const conversationsRouter = router({
         ne(messages.senderId, ctx.user.id),
         ...(row.lastReadAt ? [gt(messages.createdAt, row.lastReadAt)] : []),
       ];
-      const unread = await db.select({ id: messages.id }).from(messages).where(and(...unreadConditions));
+      const unread = await db.select({ value: count() }).from(messages).where(and(...unreadConditions));
       return {
         id: row.conversation.id,
         kind: row.conversation.kind,
@@ -59,7 +60,7 @@ export const conversationsRouter = router({
         updatedAt: row.conversation.updatedAt,
         peers,
         lastMessage: last[0] ?? null,
-        unreadCount: unread.length,
+        unreadCount: unread[0]?.value ?? 0,
         readStates: members.map((member) => ({ userId: member.userId, lastReadAt: member.lastReadAt })),
       };
     }));

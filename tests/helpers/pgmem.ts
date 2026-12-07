@@ -87,7 +87,7 @@ export async function setupTestDb(): Promise<TestContext> {
   const wrapped = wrapPoolForDrizzle(pool as never);
   const db = drizzle(wrapped as unknown as PgPool, { schema: { ...schema, ...relations } });
   setDbOverride(db);
-  __clearRateLimits();
+  await __clearRateLimits();
   __clearMailbox();
   return {
     pool: pool as never,

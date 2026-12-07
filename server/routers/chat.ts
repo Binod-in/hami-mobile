@@ -46,7 +46,7 @@ export const chatRouter = router({
     body: ciphertextField(ENVELOPE_CT_LIMITS.chatBody),
     conversationId: z.string().uuid().optional(),
   })).mutation(async ({ ctx, input }) => {
-    checkRateLimit(rateLimitKey("chat-send", ctx.user.id), 60, 60_000);
+    await checkRateLimit(rateLimitKey("chat-send", ctx.user.id), 60, 60_000);
     const created = await db.createTextMessage(ctx.user.id, input.body, input.conversationId);
     publishMessage(created.conversationId, { ...created, attachment: null });
     return created;
@@ -62,7 +62,7 @@ export const chatRouter = router({
     height: z.number().int().positive().max(8000).optional(),
     conversationId: z.string().uuid().optional(),
   })).mutation(async ({ ctx, input }) => {
-    checkRateLimit(rateLimitKey("chat-image", ctx.user.id), 20, 60_000);
+    await checkRateLimit(rateLimitKey("chat-image", ctx.user.id), 20, 60_000);
     const buffer = Buffer.from(input.base64, "base64");
     const upload = await putMediaObject({
       purpose: "chat",

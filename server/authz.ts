@@ -73,6 +73,22 @@ export async function myConnectionIds(db: DbExecutor, userId: string): Promise<s
   return rows.map((row) => row.id);
 }
 
+/**
+ * Per-request peer-summary cache: list endpoints resolve the same few
+ * authors repeatedly, so memoize within one call instead of querying N+1.
+ */
+export function cachedPeerSummaries(db: DbExecutor): (peerUserId: string) => Promise<PeerSummary | null> {
+  const cache = new Map<string, Promise<PeerSummary | null>>();
+  return (peerUserId: string) => {
+    let pending = cache.get(peerUserId);
+    if (!pending) {
+      pending = getPeerSummary(db, peerUserId);
+      cache.set(peerUserId, pending);
+    }
+    return pending;
+  };
+}
+
 export async function getPeerSummary(db: DbExecutor, peerUserId: string): Promise<PeerSummary | null> {
   const rows = await db.select({
     userId: profiles.userId,

@@ -1,30 +1,41 @@
 import type { Request } from "express";
+import { sql } from "drizzle-orm";
 import { TooManyRequestsError } from "../shared/_core/errors.js";
+import { getDb } from "./db";
 
-type Bucket = { count: number; resetAt: number };
-
-const buckets = new Map<string, Bucket>();
+// Database-backed fixed windows so limits hold across instances (no
+// in-memory buckets). A single atomic upsert per check; expired rows are
+// swept by a periodic shared-table cleanup below.
+export async function checkRateLimit(key: string, limit: number, windowMs: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  const resetAt = new Date(Date.now() + windowMs);
+  const result = (await db.execute(sql`
+    INSERT INTO rate_limit_buckets AS rl (bucket_key, window_ms, reset_at, count)
+    VALUES (${key}, ${windowMs}, ${resetAt}, 1)
+    ON CONFLICT (bucket_key) DO UPDATE SET
+      count = CASE WHEN rl.reset_at <= now() THEN 1 ELSE rl.count + 1 END,
+      window_ms = EXCLUDED.window_ms,
+      reset_at = CASE WHEN rl.reset_at <= now() THEN EXCLUDED.reset_at ELSE rl.reset_at END
+    RETURNING count
+  `)) as unknown as { rows?: Array<{ count?: unknown }> };
+  const count = Number(result.rows?.[0]?.count ?? 0);
+  if (count > limit) throw TooManyRequestsError();
+}
 
 if (typeof setInterval !== "undefined") {
   const timer = setInterval(() => {
-    const now = Date.now();
-    for (const [key, bucket] of buckets) {
-      if (bucket.resetAt <= now) buckets.delete(key);
-    }
-    if (buckets.size > 50_000) buckets.clear();
-  }, 60_000);
+    void (async () => {
+      try {
+        const db = await getDb();
+        if (!db) return;
+        await db.execute(sql`DELETE FROM rate_limit_buckets WHERE reset_at < now()`);
+      } catch {
+        // Cleanup is best-effort; buckets self-heal on next use.
+      }
+    })();
+  }, 10 * 60_000);
   (timer as { unref?: () => void }).unref?.();
-}
-
-export function checkRateLimit(key: string, limit: number, windowMs: number): void {
-  const now = Date.now();
-  let bucket = buckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    bucket = { count: 0, resetAt: now + windowMs };
-    buckets.set(key, bucket);
-  }
-  bucket.count += 1;
-  if (bucket.count > limit) throw TooManyRequestsError();
 }
 
 export function rateLimitKey(...parts: Array<string | undefined>): string {
@@ -38,6 +49,8 @@ export function clientIp(req: Request): string {
 }
 
 /** Test hook: resets all buckets. */
-export function __clearRateLimits(): void {
-  buckets.clear();
+export async function __clearRateLimits(): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.execute(sql`DELETE FROM rate_limit_buckets`);
 }

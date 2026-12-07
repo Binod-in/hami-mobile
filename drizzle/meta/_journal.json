@@ -15,6 +15,13 @@
       "when": 1796638303011,
       "tag": "0001_auth-e2ee",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796644860381,
+      "tag": "0002_scale",
+      "breakpoints": true
     }
   ]
 }

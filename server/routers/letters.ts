@@ -4,7 +4,7 @@ import { letters } from "../../drizzle/schema";
 import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, router } from "../_core/trpc";
-import { getPeerSummary, requirePeer } from "../authz";
+import { cachedPeerSummaries, requirePeer } from "../authz";
 import { requireDb } from "../db";
 import { beforeCursor, clampLimit, cursorSchema, nextCursorOf } from "../listing";
 
@@ -24,8 +24,9 @@ export const lettersRouter = router({
       .limit(limit);
     const locked = await db.select({ id: letters.id }).from(letters)
       .where(and(eq(letters.recipientId, ctx.user.id), gt(letters.deliverAt, now)));
+    const peerOf = cachedPeerSummaries(db);
     return {
-      items: await Promise.all(rows.map(async (row) => ({ ...row, author: row.authorId ? await getPeerSummary(db, row.authorId) : null }))),
+      items: await Promise.all(rows.map(async (row) => ({ ...row, author: row.authorId ? await peerOf(row.authorId) : null }))),
       nextCursor: nextCursorOf(rows, limit),
       lockedCount: locked.length,
     };
@@ -43,8 +44,9 @@ export const lettersRouter = router({
       .where(cursor ? and(mine, cursor) : mine)
       .orderBy(desc(letters.createdAt), desc(letters.id))
       .limit(limit);
+    const peerOf = cachedPeerSummaries(db);
     return {
-      items: await Promise.all(rows.map(async (row) => ({ ...row, recipient: await getPeerSummary(db, row.recipientId) }))),
+      items: await Promise.all(rows.map(async (row) => ({ ...row, recipient: await peerOf(row.recipientId) }))),
       nextCursor: nextCursorOf(rows, limit),
     };
   }),

@@ -4,7 +4,7 @@ import { galleryPhotos } from "../../drizzle/schema";
 import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { ConflictError, NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, mediaProcedure, router } from "../_core/trpc";
-import { getPeerSummary, requireConnectionMember } from "../authz";
+import { cachedPeerSummaries, requireConnectionMember } from "../authz";
 import { isUniqueViolation, requireDb } from "../db";
 import { beforeCursor, clampLimit, cursorSchema, nextCursorOf } from "../listing";
 import {
@@ -30,9 +30,10 @@ export const galleryRouter = router({
       .where(cursor ? and(eq(galleryPhotos.connectionId, input.connectionId), cursor) : eq(galleryPhotos.connectionId, input.connectionId))
       .orderBy(desc(galleryPhotos.createdAt), desc(galleryPhotos.id))
       .limit(limit);
+    const peerOf = cachedPeerSummaries(db);
     const items = await Promise.all(rows.map(async (row) => ({
       ...row,
-      uploader: await getPeerSummary(db, row.uploadedBy),
+      uploader: await peerOf(row.uploadedBy),
     })));
     const withUrls = await withDownloadUrls(items);
     return { items: withUrls, nextCursor: nextCursorOf(rows, limit) };

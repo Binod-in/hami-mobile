@@ -31,7 +31,7 @@ export const accountRouter = router({
   deleteAccount: dbProcedure
     .input(z.object({ password: z.string().min(1).max(256) }))
     .mutation(async ({ ctx, input }) => {
-      checkRateLimit(rateLimitKey("account-delete", ctx.user.id), 3, 3_600_000);
+      await checkRateLimit(rateLimitKey("account-delete", ctx.user.id), 3, 3_600_000);
       const db = await requireDb();
       const user = await getUserById(ctx.user.id);
       if (!user) throw UnauthorizedError("Not authenticated");
@@ -87,7 +87,7 @@ export const accountRouter = router({
     }),
 
   exportData: dbProcedure.query(async ({ ctx }) => {
-    checkRateLimit(rateLimitKey("account-export", ctx.user.id), 3, 3_600_000);
+    await checkRateLimit(rateLimitKey("account-export", ctx.user.id), 3, 3_600_000);
     const db = await requireDb();
     const user = await getUserById(ctx.user.id);
     if (!user) throw UnauthorizedError("Not authenticated");

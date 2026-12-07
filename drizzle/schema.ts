@@ -79,6 +79,13 @@ export const oauthGrants = pgTable("oauth_grants", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, (table) => ({ userIdx: index("oauth_grants_user_idx").on(table.userId) }));
 
+export const rateLimitBuckets = pgTable("rate_limit_buckets", {
+  bucketKey: varchar("bucket_key", { length: 320 }).primaryKey(),
+  windowMs: integer("window_ms").notNull(),
+  resetAt: timestamp("reset_at", { withTimezone: true, mode: "date" }).notNull(),
+  count: integer("count").notNull().default(0),
+});
+
 export const userKeys = pgTable("user_keys", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   identityPublicKey: varchar("identity_public_key", { length: 64 }).notNull(),
@@ -190,7 +197,10 @@ export const messages = pgTable("messages", {
   body: text("body"),
   kind: messageKindEnum("kind").default("text").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
-}, (table) => ({ conversationIdx: index("messages_conversation_idx").on(table.conversationId, table.createdAt) }));
+}, (table) => ({
+  conversationIdx: index("messages_conversation_idx").on(table.conversationId, table.createdAt),
+  senderIdx: index("messages_sender_idx").on(table.senderId),
+}));
 
 export const messageAttachments = pgTable("message_attachments", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -331,5 +341,6 @@ export type InsertGiftTransaction = typeof giftTransactions.$inferInsert;
 export type EmailVerificationOtp = typeof emailVerificationOtps.$inferSelect;
 export type PasswordResetOtp = typeof passwordResetOtps.$inferSelect;
 export type RefreshToken = typeof refreshTokens.$inferSelect;
+export type RateLimitBucket = typeof rateLimitBuckets.$inferSelect;
 export type UserKey = typeof userKeys.$inferSelect;
 export type OauthGrant = typeof oauthGrants.$inferSelect;

@@ -192,7 +192,7 @@ export function registerOAuthRoutes(app: Express) {
       return;
     }
     try {
-      checkRateLimit(rateLimitKey("oauth-start", clientIp(req)), 30, 60_000);
+      await checkRateLimit(rateLimitKey("oauth-start", clientIp(req)), 30, 60_000);
     } catch {
       res.status(429).json({ error: "Too many attempts. Please try again later." });
       return;
@@ -215,7 +215,7 @@ export function registerOAuthRoutes(app: Express) {
       return;
     }
     try {
-      checkRateLimit(rateLimitKey("oauth-callback", clientIp(req)), 30, 60_000);
+      await checkRateLimit(rateLimitKey("oauth-callback", clientIp(req)), 30, 60_000);
     } catch {
       res.status(429).json({ error: "Too many attempts. Please try again later." });
       return;
@@ -253,7 +253,7 @@ export function registerOAuthRoutes(app: Express) {
 
   app.post("/api/auth/oauth/grant", async (req: Request, res: Response) => {
     try {
-      checkRateLimit(rateLimitKey("oauth-grant", clientIp(req)), 30, 60_000);
+      await checkRateLimit(rateLimitKey("oauth-grant", clientIp(req)), 30, 60_000);
     } catch {
       res.status(429).json({ error: "Too many attempts. Please try again later." });
       return;

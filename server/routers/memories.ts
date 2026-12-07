@@ -4,7 +4,7 @@ import { memories, memoryAttachments } from "../../drizzle/schema";
 import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { ConflictError, NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, mediaProcedure, router } from "../_core/trpc";
-import { getPeerSummary, myConnectionIds, parseCalendarDate, requireConnectionMember } from "../authz";
+import { cachedPeerSummaries, myConnectionIds, parseCalendarDate, requireConnectionMember } from "../authz";
 import { isUniqueViolation, requireDb } from "../db";
 import { beforeCursor, clampLimit, cursorSchema, nextCursorOf } from "../listing";
 import {
@@ -166,11 +166,12 @@ async function withAuthorsAndPhotos(
   db: Awaited<ReturnType<typeof requireDb>>,
   rows: Array<typeof memories.$inferSelect>,
 ) {
+  const peerOf = cachedPeerSummaries(db);
   return Promise.all(rows.map(async (row) => {
     const photos = await db.select().from(memoryAttachments).where(eq(memoryAttachments.memoryId, row.id));
     return {
       ...row,
-      author: await getPeerSummary(db, row.authorId),
+      author: await peerOf(row.authorId),
       photos: await withDownloadUrls(photos),
     };
   }));

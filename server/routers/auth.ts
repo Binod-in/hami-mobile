@@ -122,7 +122,7 @@ export const authRouter = router({
   register: openProcedure
     .input(z.object({ email: emailSchema, password: passwordSchema, name: z.string().trim().max(120).optional() }))
     .mutation(async ({ ctx, input }) => {
-      checkRateLimit(rateLimitKey("auth-register", clientIp(ctx.req)), 10, 3_600_000);
+      await checkRateLimit(rateLimitKey("auth-register", clientIp(ctx.req)), 10, 3_600_000);
       const db = await requireDb();
       if (await getUserByEmail(input.email)) throw ConflictError("An account with that email already exists");
       const passwordHash = await hashPassword(input.password);
@@ -157,8 +157,8 @@ export const authRouter = router({
   login: openProcedure
     .input(z.object({ email: emailSchema, password: z.string().min(1).max(256) }))
     .mutation(async ({ ctx, input }) => {
-      checkRateLimit(rateLimitKey("auth-login-ip", clientIp(ctx.req)), 30, 60_000);
-      checkRateLimit(rateLimitKey("auth-login-email", input.email), 20, 900_000);
+      await checkRateLimit(rateLimitKey("auth-login-ip", clientIp(ctx.req)), 30, 60_000);
+      await checkRateLimit(rateLimitKey("auth-login-email", input.email), 20, 900_000);
       const db = await requireDb();
       const user = await getUserByEmail(input.email);
       if (!user || !user.passwordHash) {
@@ -181,7 +181,7 @@ export const authRouter = router({
   refresh: openProcedure
     .input(z.object({ refreshToken: z.string().min(1).max(512).optional() }).optional())
     .mutation(async ({ ctx, input }) => {
-      checkRateLimit(rateLimitKey("auth-refresh", clientIp(ctx.req)), 60, 60_000);
+      await checkRateLimit(rateLimitKey("auth-refresh", clientIp(ctx.req)), 60, 60_000);
       const db = await requireDb();
       const presented = input?.refreshToken ?? getRequestCookie(ctx.req, REFRESH_COOKIE);
       if (!presented) throw UnauthorizedError("Session expired. Please sign in again.");
@@ -219,7 +219,7 @@ export const authRouter = router({
     }),
 
   requestVerification: dbProcedure.mutation(async ({ ctx }) => {
-    checkRateLimit(rateLimitKey("auth-verify-req", ctx.user.id), 5, 3_600_000);
+    await checkRateLimit(rateLimitKey("auth-verify-req", ctx.user.id), 5, 3_600_000);
     const db = await requireDb();
     const user = await getUserById(ctx.user.id);
     if (!user?.email) throw BadRequestError("Add an email address first");
@@ -229,7 +229,7 @@ export const authRouter = router({
   }),
 
   verifyEmail: dbProcedure.input(z.object({ code: codeSchema })).mutation(async ({ ctx, input }) => {
-    checkRateLimit(rateLimitKey("auth-verify", ctx.user.id), 10, 3_600_000);
+    await checkRateLimit(rateLimitKey("auth-verify", ctx.user.id), 10, 3_600_000);
     const db = await requireDb();
     const rows = await db.select().from(emailVerificationOtps)
       .where(and(eq(emailVerificationOtps.userId, ctx.user.id), isNull(emailVerificationOtps.usedAt)));
@@ -246,8 +246,8 @@ export const authRouter = router({
   }),
 
   requestPasswordReset: openProcedure.input(z.object({ email: emailSchema })).mutation(async ({ ctx, input }) => {
-    checkRateLimit(rateLimitKey("auth-reset-ip", clientIp(ctx.req)), 20, 3_600_000);
-    checkRateLimit(rateLimitKey("auth-reset-email", input.email), 5, 3_600_000);
+    await checkRateLimit(rateLimitKey("auth-reset-ip", clientIp(ctx.req)), 20, 3_600_000);
+    await checkRateLimit(rateLimitKey("auth-reset-email", input.email), 5, 3_600_000);
     const db = await requireDb();
     const user = await getUserByEmail(input.email);
     if (user?.email) {
@@ -266,7 +266,7 @@ export const authRouter = router({
   confirmPasswordReset: openProcedure
     .input(z.object({ email: emailSchema, code: codeSchema, newPassword: passwordSchema }))
     .mutation(async ({ ctx, input }) => {
-      checkRateLimit(rateLimitKey("auth-reset-confirm", clientIp(ctx.req)), 20, 3_600_000);
+      await checkRateLimit(rateLimitKey("auth-reset-confirm", clientIp(ctx.req)), 20, 3_600_000);
       const db = await requireDb();
       const user = await getUserByEmail(input.email);
       if (!user) throw BadRequestError("That code is not correct.");
@@ -288,7 +288,7 @@ export const authRouter = router({
   changePassword: dbProcedure
     .input(z.object({ currentPassword: z.string().min(1).max(256).optional(), newPassword: passwordSchema }))
     .mutation(async ({ ctx, input }) => {
-      checkRateLimit(rateLimitKey("auth-change-pw", ctx.user.id), 10, 3_600_000);
+      await checkRateLimit(rateLimitKey("auth-change-pw", ctx.user.id), 10, 3_600_000);
       const db = await requireDb();
       const user = await getUserById(ctx.user.id);
       if (!user) throw UnauthorizedError("Not authenticated");

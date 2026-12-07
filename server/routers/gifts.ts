@@ -4,7 +4,7 @@ import { giftCatalog, giftTransactions } from "../../drizzle/schema";
 import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { BadRequestError } from "../../shared/_core/errors.js";
 import { dbProcedure, router } from "../_core/trpc";
-import { getPeerSummary, requirePeer } from "../authz";
+import { cachedPeerSummaries, requirePeer } from "../authz";
 import { requireDb } from "../db";
 import { beforeCursor, clampLimit, cursorSchema, nextCursorOf } from "../listing";
 
@@ -55,13 +55,14 @@ export const giftsRouter = router({
       .where(cursor ? and(owner, cursor) : owner)
       .orderBy(desc(giftTransactions.createdAt), desc(giftTransactions.id))
       .limit(limit);
+    const peerOf = cachedPeerSummaries(db);
     return {
       items: await Promise.all(rows.map(async (row) => {
         const peerId = input.box === "inbox" ? row.transaction.senderId : row.transaction.recipientId;
         return {
           ...row.transaction,
           gift: row.gift,
-          peer: peerId ? await getPeerSummary(db, peerId) : null,
+          peer: peerId ? await peerOf(peerId) : null,
         };
       })),
       nextCursor: nextCursorOf(rows.map((row) => row.transaction), limit),

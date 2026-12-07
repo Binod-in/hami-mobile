@@ -4,7 +4,7 @@ import { dailyUpdates } from "../../drizzle/schema";
 import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, router } from "../_core/trpc";
-import { getPeerSummary, myConnectionIds, requireConnectionMember } from "../authz";
+import { cachedPeerSummaries, myConnectionIds, requireConnectionMember } from "../authz";
 import { requireDb } from "../db";
 import { beforeCursor, clampLimit, cursorSchema, nextCursorOf } from "../listing";
 
@@ -96,5 +96,6 @@ export const updatesRouter = router({
 });
 
 async function withAuthors(db: Awaited<ReturnType<typeof requireDb>>, rows: Array<typeof dailyUpdates.$inferSelect>) {
-  return Promise.all(rows.map(async (row) => ({ ...row, author: await getPeerSummary(db, row.authorId) })));
+  const peerOf = cachedPeerSummaries(db);
+  return Promise.all(rows.map(async (row) => ({ ...row, author: await peerOf(row.authorId) })));
 }

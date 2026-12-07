@@ -54,13 +54,17 @@ export async function getDb(): Promise<Database | null> {
     return null;
   }
   try {
+    const requestedMax = Number(process.env.PG_POOL_MAX ?? 10);
+    const max = Number.isFinite(requestedMax) ? Math.min(Math.max(Math.floor(requestedMax), 1), 50) : 10;
+    const idleTimeoutMillis = Number(process.env.PG_POOL_IDLE_MS ?? 30_000) || 30_000;
     _pool = new Pool({
       connectionString: process.env.DATABASE_URL,
-      max: 10,
-      idleTimeoutMillis: 30_000,
+      max,
+      idleTimeoutMillis,
       connectionTimeoutMillis: 5_000,
     });
     _pool.on("error", (error) => console.error("[Database] pool error:", error));
+    console.info(`[Database] pool ready (max ${max} connections)`);
     _db = drizzle(_pool, { schema: fullSchema });
   } catch (error) {
     console.warn("[Database] Failed to connect:", error);
