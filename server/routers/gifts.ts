@@ -1,6 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { giftCatalog, giftTransactions } from "../../drizzle/schema";
+import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { BadRequestError } from "../../shared/_core/errors.js";
 import { dbProcedure, router } from "../_core/trpc";
 import { getPeerSummary, requirePeer } from "../authz";
@@ -16,7 +17,7 @@ export const giftsRouter = router({
   send: dbProcedure.input(z.object({
     recipientId: z.string().uuid(),
     giftSlug: z.string().trim().min(1).max(64),
-    message: z.string().trim().max(280).nullable().optional(),
+    message: ciphertextField(ENVELOPE_CT_LIMITS.message).nullable().optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
     await requirePeer(db, ctx.user.id, input.recipientId);
@@ -29,7 +30,7 @@ export const giftsRouter = router({
         senderId: ctx.user.id,
         recipientId: input.recipientId,
         giftSlug: gift[0].slug,
-        message: input.message?.trim() || null,
+        message: input.message ?? null,
       })
       .returning();
     return { ...created, gift: gift[0] };
@@ -55,14 +56,14 @@ export const giftsRouter = router({
       .orderBy(desc(giftTransactions.createdAt), desc(giftTransactions.id))
       .limit(limit);
     return {
-      items: await Promise.all(rows.map(async (row) => ({
-        ...row.transaction,
-        gift: row.gift,
-        peer: await getPeerSummary(
-          db,
-          input.box === "inbox" ? row.transaction.senderId : row.transaction.recipientId,
-        ),
-      }))),
+      items: await Promise.all(rows.map(async (row) => {
+        const peerId = input.box === "inbox" ? row.transaction.senderId : row.transaction.recipientId;
+        return {
+          ...row.transaction,
+          gift: row.gift,
+          peer: peerId ? await getPeerSummary(db, peerId) : null,
+        };
+      })),
       nextCursor: nextCursorOf(rows.map((row) => row.transaction), limit),
     };
   }),

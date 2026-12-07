@@ -104,6 +104,20 @@ export async function getUserByOpenId(openId: string) {
   return result[0];
 }
 
+export async function getUserById(id: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  return result[0];
+}
+
+export async function getUserByEmail(email: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.email, email.toLowerCase())).limit(1);
+  return result[0];
+}
+
 export async function getProfile(userId: string) {
   const db = await getDb();
   if (!db) return undefined;
@@ -223,7 +237,7 @@ export async function createTextMessage(userId: string, body: string, conversati
 export async function createImageMessage(
   userId: string,
   body: string | null,
-  attachment: { storageKey: string; mimeType: string; byteSize: number; width?: number; height?: number },
+  attachment: { storageKey: string; mimeType: string; byteSize: number; wrappedDek: string; width?: number; height?: number },
   conversationId?: string,
 ) {
   const db = await requireDb();

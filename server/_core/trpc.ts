@@ -5,9 +5,16 @@ import superjson from "superjson";
 import { getDb } from "../db";
 import { isStorageConfigured } from "../storage";
 import type { TrpcContext } from "./context";
+import { isAllowedOrigin } from "./origins";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
+  errorFormatter({ shape, error }) {
+    if (error.code === "INTERNAL_SERVER_ERROR" && process.env.NODE_ENV === "production") {
+      return { ...shape, message: "Something went wrong" };
+    }
+    return shape;
+  },
 });
 
 export const router = t.router;
@@ -18,6 +25,10 @@ const requireUser = t.middleware(async (opts) => {
 
   if (!ctx.user) {
     throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+  }
+
+  if (ctx.authMethod === "cookie" && ctx.origin && !isAllowedOrigin(ctx.origin)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Cross-site request rejected" });
   }
 
   return next({
@@ -61,6 +72,7 @@ function remapFromCause(error: TRPCError): TRPCError | null {
     : httpError.statusCode === 403 ? "FORBIDDEN"
     : httpError.statusCode === 404 ? "NOT_FOUND"
     : httpError.statusCode === 409 ? "CONFLICT"
+    : httpError.statusCode === 429 ? "TOO_MANY_REQUESTS"
     : "INTERNAL_SERVER_ERROR";
   return new TRPCError({ code, message: httpError.message, cause: error.cause });
 }
@@ -86,6 +98,9 @@ const mapHttpErrors = t.middleware(async (opts) => {
   }
   return result;
 });
+
+/** Public procedures with backend-error mapping (no authentication required). */
+export const openProcedure = t.procedure.use(mapHttpErrors);
 
 /** Authenticated + database-backed procedures (explicit "not configured" when DATABASE_URL is missing). */
 export const dbProcedure = t.procedure.use(mapHttpErrors).use(requireUser).use(requireDatabase);

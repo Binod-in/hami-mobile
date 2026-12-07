@@ -27,14 +27,63 @@ const timestamps = {
 
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
-  openId: varchar("open_id", { length: 64 }).notNull().unique(),
+  openId: varchar("open_id", { length: 128 }).notNull().unique(),
   name: text("name"),
   email: varchar("email", { length: 320 }).unique(),
+  passwordHash: varchar("password_hash", { length: 255 }),
+  emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true, mode: "date" }),
   loginMethod: varchar("login_method", { length: 64 }),
   role: roleEnum("role").default("user").notNull(),
   createdAt: timestamps.createdAt,
   updatedAt: timestamps.updatedAt,
   lastSignedIn: timestamp("last_signed_in", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+});
+
+export const emailVerificationOtps = pgTable("email_verification_otps", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  codeHash: varchar("code_hash", { length: 128 }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+  attempts: integer("attempts").default(0).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true, mode: "date" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({ userIdx: index("email_verification_otps_user_idx").on(table.userId) }));
+
+export const passwordResetOtps = pgTable("password_reset_otps", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  codeHash: varchar("code_hash", { length: 128 }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+  attempts: integer("attempts").default(0).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true, mode: "date" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({ userIdx: index("password_reset_otps_user_idx").on(table.userId) }));
+
+export const refreshTokens = pgTable("refresh_tokens", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: varchar("token_hash", { length: 128 }).notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
+  replacedBy: uuid("replaced_by"),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true, mode: "date" }),
+}, (table) => ({ userIdx: index("refresh_tokens_user_idx").on(table.userId) }));
+
+export const oauthGrants = pgTable("oauth_grants", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: varchar("token_hash", { length: 128 }).notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true, mode: "date" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({ userIdx: index("oauth_grants_user_idx").on(table.userId) }));
+
+export const userKeys = pgTable("user_keys", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  identityPublicKey: varchar("identity_public_key", { length: 64 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
 });
 
 export const profiles = pgTable("profiles", {
@@ -48,6 +97,8 @@ export const profiles = pgTable("profiles", {
   timezone: varchar("timezone", { length: 64 }),
   avatarUrl: varchar("avatar_url", { length: 500 }),
   avatarStorageKey: varchar("avatar_storage_key", { length: 500 }),
+  avatarDekPersonal: text("avatar_dek_personal"),
+  avatarDekConnection: text("avatar_dek_connection"),
   createdAt: timestamps.createdAt,
   updatedAt: timestamps.updatedAt,
 }, (table) => ({ usernameIdx: uniqueIndex("profiles_username_idx").on(table.username) }));
@@ -81,7 +132,7 @@ export const connections = pgTable("connections", {
 export const relationships = pgTable("relationships", {
   id: uuid("id").defaultRandom().primaryKey(),
   connectionId: uuid("connection_id").notNull().unique().references(() => connections.id, { onDelete: "cascade" }),
-  name: varchar("name", { length: 160 }),
+  name: text("name"),
   startDate: date("start_date", { mode: "date" }).notNull(),
   mode: relationshipModeEnum("mode").default("Partner").notNull(),
   createdAt: timestamps.createdAt,
@@ -92,7 +143,7 @@ export const importantDates = pgTable("important_dates", {
   id: uuid("id").defaultRandom().primaryKey(),
   ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   relationshipId: uuid("relationship_id").references(() => relationships.id, { onDelete: "cascade" }),
-  title: varchar("title", { length: 160 }).notNull(),
+  title: text("title").notNull(),
   eventDate: date("event_date", { mode: "date" }).notNull(),
   kind: dateKindEnum("kind").default("custom").notNull(),
   recurring: boolean("recurring").default(true).notNull(),
@@ -147,6 +198,7 @@ export const messageAttachments = pgTable("message_attachments", {
   storageKey: varchar("storage_key", { length: 500 }).notNull(),
   mimeType: varchar("mime_type", { length: 100 }).notNull(),
   byteSize: integer("byte_size").notNull(),
+  wrappedDek: text("wrapped_dek").notNull(),
   width: integer("width"),
   height: integer("height"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
@@ -156,7 +208,7 @@ export const memories = pgTable("memories", {
   id: uuid("id").defaultRandom().primaryKey(),
   authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   connectionId: uuid("connection_id").references(() => connections.id, { onDelete: "set null" }),
-  title: varchar("title", { length: 200 }).notNull(),
+  title: text("title").notNull(),
   memoryDate: date("memory_date", { mode: "date" }),
   location: varchar("location", { length: 200 }),
   description: text("description"),
@@ -173,6 +225,7 @@ export const memoryAttachments = pgTable("memory_attachments", {
   storageKey: varchar("storage_key", { length: 500 }).notNull(),
   mimeType: varchar("mime_type", { length: 100 }).notNull(),
   byteSize: integer("byte_size").notNull(),
+  wrappedDek: text("wrapped_dek").notNull(),
   width: integer("width"),
   height: integer("height"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
@@ -186,9 +239,10 @@ export const galleryPhotos = pgTable("gallery_photos", {
   connectionId: uuid("connection_id").notNull().references(() => connections.id, { onDelete: "cascade" }),
   uploadedBy: uuid("uploaded_by").notNull().references(() => users.id, { onDelete: "cascade" }),
   storageKey: varchar("storage_key", { length: 500 }).notNull(),
-  caption: varchar("caption", { length: 280 }),
+  caption: text("caption"),
   mimeType: varchar("mime_type", { length: 100 }).notNull(),
   byteSize: integer("byte_size").notNull(),
+  wrappedDek: text("wrapped_dek").notNull(),
   width: integer("width"),
   height: integer("height"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
@@ -201,9 +255,9 @@ export const dailyUpdates = pgTable("daily_updates", {
   id: uuid("id").defaultRandom().primaryKey(),
   authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   connectionId: uuid("connection_id").references(() => connections.id, { onDelete: "set null" }),
-  title: varchar("title", { length: 200 }).notNull(),
+  title: text("title").notNull(),
   body: text("body"),
-  moodLabel: varchar("mood_label", { length: 32 }),
+  moodLabel: text("mood_label"),
   occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, (table) => ({
@@ -213,9 +267,9 @@ export const dailyUpdates = pgTable("daily_updates", {
 
 export const letters = pgTable("letters", {
   id: uuid("id").defaultRandom().primaryKey(),
-  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
   recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  title: varchar("title", { length: 200 }).notNull(),
+  title: text("title").notNull(),
   body: text("body").notNull(),
   deliverAt: timestamp("deliver_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
   openedAt: timestamp("opened_at", { withTimezone: true, mode: "date" }),
@@ -234,10 +288,10 @@ export const giftCatalog = pgTable("gift_catalog", {
 
 export const giftTransactions = pgTable("gift_transactions", {
   id: uuid("id").defaultRandom().primaryKey(),
-  senderId: uuid("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  senderId: uuid("sender_id").references(() => users.id, { onDelete: "set null" }),
   recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   giftSlug: varchar("gift_slug", { length: 64 }).notNull().references(() => giftCatalog.slug),
-  message: varchar("message", { length: 280 }),
+  message: text("message"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, (table) => ({
   recipientIdx: index("gift_transactions_recipient_idx").on(table.recipientId, table.createdAt),
@@ -274,3 +328,8 @@ export type InsertLetter = typeof letters.$inferInsert;
 export type GiftCatalogEntry = typeof giftCatalog.$inferSelect;
 export type GiftTransaction = typeof giftTransactions.$inferSelect;
 export type InsertGiftTransaction = typeof giftTransactions.$inferInsert;
+export type EmailVerificationOtp = typeof emailVerificationOtps.$inferSelect;
+export type PasswordResetOtp = typeof passwordResetOtps.$inferSelect;
+export type RefreshToken = typeof refreshTokens.$inferSelect;
+export type UserKey = typeof userKeys.$inferSelect;
+export type OauthGrant = typeof oauthGrants.$inferSelect;

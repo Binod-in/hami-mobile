@@ -1,7 +1,8 @@
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import { z } from "zod";
-import { profiles } from "../../drizzle/schema";
+import { connections, profiles } from "../../drizzle/schema";
 import { BadRequestError, ConflictError, NotFoundError } from "../../shared/_core/errors.js";
+import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { dbProcedure, mediaProcedure, router } from "../_core/trpc";
 import { getPeerSummary, requirePeer } from "../authz";
 import { getProfile, isUniqueViolation, requireDb, upsertProfile } from "../db";
@@ -82,18 +83,42 @@ export const profileRouter = router({
   setAvatar: mediaProcedure.input(z.object({
     storageKey: z.string().min(1).max(500),
     mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    wrappedDekPersonal: ciphertextField(ENVELOPE_CT_LIMITS.wrappedDek),
+    wrappedDekConnection: ciphertextField(ENVELOPE_CT_LIMITS.wrappedDek).nullable().optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
     const profile = await getProfile(ctx.user.id);
     if (!profile) throw NotFoundError("Create your profile first");
     assertMediaKey(input.storageKey, "avatar");
-    await verifyUploadedObject({ key: input.storageKey, mimeType: input.mimeType, maxBytes: MAX_AVATAR_BYTES });
+    await verifyUploadedObject({ key: input.storageKey, maxBytes: MAX_AVATAR_BYTES });
     const previousKey = profile.avatarStorageKey;
     const [updated] = await db.update(profiles)
-      .set({ avatarStorageKey: input.storageKey })
+      .set({
+        avatarStorageKey: input.storageKey,
+        avatarDekPersonal: input.wrappedDekPersonal,
+        avatarDekConnection: input.wrappedDekConnection ?? null,
+      })
       .where(eq(profiles.userId, ctx.user.id))
       .returning();
     if (previousKey && previousKey !== input.storageKey) await deleteMediaKeysBestEffort([previousKey]);
+    return withResolvedAvatar(updated);
+  }),
+
+  rewrapAvatar: dbProcedure.input(z.object({
+    wrappedDekConnection: ciphertextField(ENVELOPE_CT_LIMITS.wrappedDek).nullable(),
+  })).mutation(async ({ ctx, input }) => {
+    const db = await requireDb();
+    const profile = await getProfile(ctx.user.id);
+    if (!profile?.avatarStorageKey) throw NotFoundError("No avatar to rewrap");
+    const myConnections = await db.select({ id: connections.id }).from(connections)
+      .where(or(eq(connections.requesterId, ctx.user.id), eq(connections.recipientId, ctx.user.id)))
+      .limit(1);
+    if (myConnections[0] && !input.wrappedDekConnection) throw BadRequestError("A connection wrap is required while connected");
+    if (!myConnections[0] && input.wrappedDekConnection) throw BadRequestError("Clear the connection wrap while solo");
+    const [updated] = await db.update(profiles)
+      .set({ avatarDekConnection: input.wrappedDekConnection })
+      .where(eq(profiles.userId, ctx.user.id))
+      .returning();
     return withResolvedAvatar(updated);
   }),
 });

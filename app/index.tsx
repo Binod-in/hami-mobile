@@ -1,22 +1,23 @@
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { Redirect } from "expo-router";
 
-import { useAuth } from "@/hooks/use-auth";
 import { useAccount } from "@/lib/account-context";
 import { useColors } from "@/hooks/use-colors";
 
 export default function EntryScreen() {
   const colors = useColors();
   const account = useAccount();
-  const auth = useAuth();
 
-  if (!account.isReady || auth.loading) {
+  if (!account.isReady) {
     return <View style={[styles.loading, { backgroundColor: colors.background }]}><ActivityIndicator color={colors.primary} /></View>;
   }
 
-  if (account.isSignedIn) return <Redirect href="/(tabs)" />;
-  if (auth.isAuthenticated) return <Redirect href="/profile-setup" />;
-  return <Redirect href="/auth" />;
+  if (!account.isSignedIn) return <Redirect href="/auth" />;
+  if (!account.emailVerified) return <Redirect href="/verify-email" />;
+  if (account.e2eeStatus === "needs-setup") return <Redirect href="/setup-recovery" />;
+  if (account.e2eeStatus === "locked") return <Redirect href="/restore-keys" />;
+  if (!account.hamiProfile) return <Redirect href="/profile-setup" />;
+  return <Redirect href="/(tabs)" />;
 }
 
 const styles = StyleSheet.create({

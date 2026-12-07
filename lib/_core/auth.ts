@@ -1,129 +1,148 @@
+import { createTRPCProxyClient, httpBatchLink } from "@trpc/client";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
-import { SESSION_TOKEN_KEY, USER_INFO_KEY } from "@/constants/oauth";
+import superjson from "superjson";
+import type { AppRouter } from "@/server/routers";
+import { getApiBaseUrl } from "@/constants/oauth";
 
-export type User = {
+export type SafeUser = {
   id: string;
-  openId: string;
-  name: string | null;
   email: string | null;
+  name: string | null;
   loginMethod: string | null;
+  emailVerified: boolean;
   lastSignedIn: Date;
 };
 
-export async function getSessionToken(): Promise<string | null> {
-  try {
-    // Web platform uses cookie-based auth, no manual token management needed
-    if (Platform.OS === "web") {
-      console.log("[Auth] Web platform uses cookie-based auth, skipping token retrieval");
-      return null;
-    }
+const REFRESH_TOKEN_KEY = "hami_refresh_token";
+const E2EE_ENTROPY_KEY = "hami_e2ee_entropy";
 
-    // Use SecureStore for native
-    console.log("[Auth] Getting session token...");
-    const token = await SecureStore.getItemAsync(SESSION_TOKEN_KEY);
-    console.log(
-      "[Auth] Session token retrieved from SecureStore:",
-      token ? `present (${token.substring(0, 20)}...)` : "missing",
-    );
-    return token;
-  } catch (error) {
-    console.error("[Auth] Failed to get session token:", error);
+let accessToken: string | null = null;
+let memoryRefreshToken: string | null = null;
+let onExpired: (() => void) | null = null;
+let queryInvalidator: (() => void) | null = null;
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token;
+}
+
+export async function getRefreshToken(): Promise<string | null> {
+  if (Platform.OS === "web") return memoryRefreshToken;
+  try {
+    return await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+  } catch {
     return null;
   }
 }
 
-export async function setSessionToken(token: string): Promise<void> {
+export async function setRefreshToken(token: string | null): Promise<void> {
+  if (Platform.OS === "web") {
+    memoryRefreshToken = token;
+    return;
+  }
   try {
-    // Web platform uses cookie-based auth, no manual token management needed
-    if (Platform.OS === "web") {
-      console.log("[Auth] Web platform uses cookie-based auth, skipping token storage");
-      return;
-    }
-
-    // Use SecureStore for native
-    console.log("[Auth] Setting session token...", token.substring(0, 20) + "...");
-    await SecureStore.setItemAsync(SESSION_TOKEN_KEY, token);
-    console.log("[Auth] Session token stored in SecureStore successfully");
-  } catch (error) {
-    console.error("[Auth] Failed to set session token:", error);
-    throw error;
+    if (token) await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token);
+    else await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+  } catch {
+    // Storage failures leave auth state unchanged; callers surface errors.
   }
 }
 
-export async function removeSessionToken(): Promise<void> {
-  try {
-    // Web platform uses cookie-based auth, logout is handled by server clearing cookie
-    if (Platform.OS === "web") {
-      console.log("[Auth] Web platform uses cookie-based auth, skipping token removal");
-      return;
-    }
-
-    // Use SecureStore for native
-    console.log("[Auth] Removing session token...");
-    await SecureStore.deleteItemAsync(SESSION_TOKEN_KEY);
-    console.log("[Auth] Session token removed from SecureStore successfully");
-  } catch (error) {
-    console.error("[Auth] Failed to remove session token:", error);
-  }
+export async function setSession(tokens: { accessToken: string; refreshToken: string }): Promise<void> {
+  setAccessToken(tokens.accessToken);
+  await setRefreshToken(tokens.refreshToken);
 }
 
-export async function getUserInfo(): Promise<User | null> {
+export async function clearSessionTokens(): Promise<void> {
+  setAccessToken(null);
+  await setRefreshToken(null);
+}
+
+export async function getStoredEntropy(): Promise<string | null> {
+  if (Platform.OS === "web") return null;
   try {
-    console.log("[Auth] Getting user info...");
-
-    let info: string | null = null;
-    if (Platform.OS === "web") {
-      // Use localStorage for web
-      info = window.localStorage.getItem(USER_INFO_KEY);
-    } else {
-      // Use SecureStore for native
-      info = await SecureStore.getItemAsync(USER_INFO_KEY);
-    }
-
-    if (!info) {
-      console.log("[Auth] No user info found");
-      return null;
-    }
-    const user = JSON.parse(info);
-    console.log("[Auth] User info retrieved:", user);
-    return user;
-  } catch (error) {
-    console.error("[Auth] Failed to get user info:", error);
+    return await SecureStore.getItemAsync(E2EE_ENTROPY_KEY);
+  } catch {
     return null;
   }
 }
 
-export async function setUserInfo(user: User): Promise<void> {
+export async function setStoredEntropy(entropyHex: string | null): Promise<void> {
+  if (Platform.OS === "web") return;
   try {
-    console.log("[Auth] Setting user info...", user);
-
-    if (Platform.OS === "web") {
-      // Use localStorage for web
-      window.localStorage.setItem(USER_INFO_KEY, JSON.stringify(user));
-      console.log("[Auth] User info stored in localStorage successfully");
-      return;
-    }
-
-    // Use SecureStore for native
-    await SecureStore.setItemAsync(USER_INFO_KEY, JSON.stringify(user));
-    console.log("[Auth] User info stored in SecureStore successfully");
-  } catch (error) {
-    console.error("[Auth] Failed to set user info:", error);
+    if (entropyHex) await SecureStore.setItemAsync(E2EE_ENTROPY_KEY, entropyHex);
+    else await SecureStore.deleteItemAsync(E2EE_ENTROPY_KEY);
+  } catch {
+    // Callers verify persistence by reading back.
   }
 }
 
-export async function clearUserInfo(): Promise<void> {
-  try {
-    if (Platform.OS === "web") {
-      // Use localStorage for web
-      window.localStorage.removeItem(USER_INFO_KEY);
-      return;
+export async function clearAllSecureItems(): Promise<void> {
+  await clearSessionTokens();
+  if (Platform.OS !== "web") {
+    try {
+      await SecureStore.deleteItemAsync(E2EE_ENTROPY_KEY);
+    } catch {
+      // Already gone.
     }
-
-    // Use SecureStore for native
-    await SecureStore.deleteItemAsync(USER_INFO_KEY);
-  } catch (error) {
-    console.error("[Auth] Failed to clear user info:", error);
   }
+}
+
+/** Wired by the root layout: global query invalidation after a silent refresh. */
+export function setQueryInvalidator(fn: (() => void) | null): void {
+  queryInvalidator = fn;
+}
+
+/** Wired by the account provider: hard sign-out when refresh is impossible. */
+export function setSessionExpiredHandler(fn: (() => void) | null): void {
+  onExpired = fn;
+}
+
+function createVanillaClient() {
+  return createTRPCProxyClient<AppRouter>({
+    links: [
+      httpBatchLink({
+        url: `${getApiBaseUrl()}/api/trpc`,
+        transformer: superjson,
+        fetch(url, options) {
+          return fetch(url, { ...options, credentials: "include" });
+        },
+      }),
+    ],
+  });
+}
+
+let refreshing: Promise<boolean> | null = null;
+
+/** Silent refresh using the stored refresh token. Returns true when the session was renewed. */
+export function refreshSession(): Promise<boolean> {
+  refreshing ??= (async () => {
+    try {
+      const refreshToken = await getRefreshToken();
+      if (!refreshToken) return false;
+      const client = createVanillaClient();
+      const renewed = await client.auth.refresh.mutate({ refreshToken });
+      await setSession({ accessToken: renewed.accessToken, refreshToken: renewed.refreshToken });
+      queryInvalidator?.();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
+/** Global query error hook: single silent-refresh attempt on 401, else hard sign-out. */
+export function handleQueryError(error: unknown): void {
+  const code = (error as { data?: { code?: string } })?.data?.code;
+  if (code !== "UNAUTHORIZED") return;
+  void refreshSession().then((ok) => {
+    if (!ok) onExpired?.();
+  });
 }

@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { memories, memoryAttachments } from "../../drizzle/schema";
+import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { ConflictError, NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, mediaProcedure, router } from "../_core/trpc";
 import { getPeerSummary, myConnectionIds, parseCalendarDate, requireConnectionMember } from "../authz";
@@ -48,10 +49,10 @@ export const memoriesRouter = router({
   }),
 
   create: dbProcedure.input(z.object({
-    title: z.string().trim().min(1).max(200),
+    title: ciphertextField(ENVELOPE_CT_LIMITS.title),
     memoryDate: memoryDateInput,
-    location: z.string().trim().max(200).nullable().optional(),
-    description: z.string().trim().max(10000).nullable().optional(),
+    location: ciphertextField(ENVELOPE_CT_LIMITS.location).nullable().optional(),
+    description: ciphertextField(ENVELOPE_CT_LIMITS.description).nullable().optional(),
     connectionId: z.string().uuid().nullable().optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
@@ -60,10 +61,10 @@ export const memoriesRouter = router({
       .values({
         authorId: ctx.user.id,
         connectionId: input.connectionId ?? null,
-        title: input.title.trim(),
+        title: input.title,
         memoryDate: input.memoryDate ? parseCalendarDate(input.memoryDate) : null,
-        location: input.location?.trim() || null,
-        description: input.description?.trim() || null,
+        location: input.location ?? null,
+        description: input.description ?? null,
       })
       .returning();
     return created;
@@ -71,10 +72,10 @@ export const memoriesRouter = router({
 
   update: dbProcedure.input(z.object({
     id: z.string().uuid(),
-    title: z.string().trim().min(1).max(200).optional(),
+    title: ciphertextField(ENVELOPE_CT_LIMITS.title).optional(),
     memoryDate: memoryDateInput,
-    location: z.string().trim().max(200).nullable().optional(),
-    description: z.string().trim().max(10000).nullable().optional(),
+    location: ciphertextField(ENVELOPE_CT_LIMITS.location).nullable().optional(),
+    description: ciphertextField(ENVELOPE_CT_LIMITS.description).nullable().optional(),
     connectionId: z.string().uuid().nullable().optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
@@ -85,10 +86,10 @@ export const memoriesRouter = router({
     if (input.connectionId) await requireConnectionMember(db, input.connectionId, ctx.user.id);
     const [updated] = await db.update(memories)
       .set({
-        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.memoryDate !== undefined ? { memoryDate: input.memoryDate ? parseCalendarDate(input.memoryDate) : null } : {}),
-        ...(input.location !== undefined ? { location: input.location?.trim() || null } : {}),
-        ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
+        ...(input.location !== undefined ? { location: input.location ?? null } : {}),
+        ...(input.description !== undefined ? { description: input.description ?? null } : {}),
         ...(input.connectionId !== undefined ? { connectionId: input.connectionId } : {}),
       })
       .where(eq(memories.id, input.id))
@@ -124,20 +125,22 @@ export const memoriesRouter = router({
     memoryId: z.string().uuid(),
     storageKey: z.string().min(1).max(500),
     mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    wrappedDek: ciphertextField(ENVELOPE_CT_LIMITS.wrappedDek),
     width: z.number().int().positive().max(8000).optional(),
     height: z.number().int().positive().max(8000).optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
     await requireMemoryAuthor(db, input.memoryId, ctx.user.id);
     assertMediaKey(input.storageKey, "memory");
-    const verified = await verifyUploadedObject({ key: input.storageKey, mimeType: input.mimeType, maxBytes: MAX_CHAT_IMAGE_BYTES });
+    const verified = await verifyUploadedObject({ key: input.storageKey, maxBytes: MAX_CHAT_IMAGE_BYTES });
     try {
       const [attached] = await db.insert(memoryAttachments)
         .values({
           memoryId: input.memoryId,
           storageKey: input.storageKey,
-          mimeType: verified.mimeType,
+          mimeType: input.mimeType,
           byteSize: verified.byteSize,
+          wrappedDek: input.wrappedDek,
           width: input.width,
           height: input.height,
         })

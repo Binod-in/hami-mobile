@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { importantDates, relationships } from "../../drizzle/schema";
+import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, router } from "../_core/trpc";
 import { myConnectionIds, parseCalendarDate, requireRelationshipOfMember } from "../authz";
@@ -39,7 +40,7 @@ export const datesRouter = router({
   }),
 
   create: dbProcedure.input(z.object({
-    title: z.string().trim().min(1).max(160),
+    title: ciphertextField(ENVELOPE_CT_LIMITS.title),
     eventDate: z.string().trim().min(1).max(32),
     kind: dateKind.optional(),
     recurring: z.boolean().optional(),
@@ -51,7 +52,7 @@ export const datesRouter = router({
       .values({
         ownerId: ctx.user.id,
         relationshipId: input.relationshipId ?? null,
-        title: input.title.trim(),
+        title: input.title,
         eventDate: parseCalendarDate(input.eventDate),
         kind: input.kind ?? "custom",
         recurring: input.recurring ?? true,
@@ -62,7 +63,7 @@ export const datesRouter = router({
 
   update: dbProcedure.input(z.object({
     id: z.string().uuid(),
-    title: z.string().trim().min(1).max(160).optional(),
+    title: ciphertextField(ENVELOPE_CT_LIMITS.title).optional(),
     eventDate: z.string().trim().min(1).max(32).optional(),
     kind: dateKind.optional(),
     recurring: z.boolean().optional(),
@@ -74,7 +75,7 @@ export const datesRouter = router({
     if (!found[0]) throw NotFoundError("Important date not found");
     const [updated] = await db.update(importantDates)
       .set({
-        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.eventDate !== undefined ? { eventDate: parseCalendarDate(input.eventDate) } : {}),
         ...(input.kind !== undefined ? { kind: input.kind } : {}),
         ...(input.recurring !== undefined ? { recurring: input.recurring } : {}),

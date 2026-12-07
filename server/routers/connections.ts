@@ -1,4 +1,4 @@
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import {
   connectionInvites,
@@ -7,6 +7,7 @@ import {
   galleryPhotos,
   messageAttachments,
   messages,
+  profiles,
 } from "../../drizzle/schema";
 import { ConflictError, ForbiddenError, NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, router } from "../_core/trpc";
@@ -16,6 +17,7 @@ import {
   inviteExpiresAt,
   normalizeInviteCode,
   requireConnectionMember,
+  requireVerifiedEmail,
   type PeerSummary,
 } from "../authz";
 import { canonicalPair, getConnectionBetween, isUniqueViolation, requireDb } from "../db";
@@ -39,6 +41,7 @@ async function toConnectionWithPeer(
 export const connectionsRouter = router({
   createInvite: dbProcedure.mutation(async ({ ctx }) => {
     const db = await requireDb();
+    await requireVerifiedEmail(db, ctx.user.id);
     const existing = await db.select({ id: connections.id }).from(connections)
       .where(or(eq(connections.requesterId, ctx.user.id), eq(connections.recipientId, ctx.user.id)))
       .limit(1);
@@ -76,6 +79,7 @@ export const connectionsRouter = router({
 
   acceptInvite: dbProcedure.input(z.object({ code: z.string().trim().min(1).max(32) })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
+    await requireVerifiedEmail(db, ctx.user.id);
     const code = normalizeInviteCode(input.code);
     const found = await db.select().from(connectionInvites).where(eq(connectionInvites.code, code)).limit(1);
     const invite = found[0];
@@ -142,7 +146,7 @@ export const connectionsRouter = router({
 
   remove: dbProcedure.input(z.object({ connectionId: z.string().uuid() })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
-    await requireConnectionMember(db, input.connectionId, ctx.user.id);
+    const connection = await requireConnectionMember(db, input.connectionId, ctx.user.id);
     const chatKeys = await db.select({ storageKey: messageAttachments.storageKey })
       .from(messageAttachments)
       .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
@@ -155,6 +159,9 @@ export const connectionsRouter = router({
       await tx.delete(conversations).where(eq(conversations.connectionId, input.connectionId));
       await tx.delete(galleryPhotos).where(eq(galleryPhotos.connectionId, input.connectionId));
       await tx.delete(connections).where(eq(connections.id, input.connectionId));
+      await tx.update(profiles)
+        .set({ avatarDekConnection: null })
+        .where(inArray(profiles.userId, [connection.requesterId, connection.recipientId]));
     });
     await deleteMediaKeysBestEffort([...chatKeys, ...galleryKeys].map((row) => row.storageKey));
     return { success: true } as const;

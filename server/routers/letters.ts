@@ -1,6 +1,7 @@
 import { and, desc, eq, gt, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import { letters } from "../../drizzle/schema";
+import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, router } from "../_core/trpc";
 import { getPeerSummary, requirePeer } from "../authz";
@@ -24,7 +25,7 @@ export const lettersRouter = router({
     const locked = await db.select({ id: letters.id }).from(letters)
       .where(and(eq(letters.recipientId, ctx.user.id), gt(letters.deliverAt, now)));
     return {
-      items: await Promise.all(rows.map(async (row) => ({ ...row, author: await getPeerSummary(db, row.authorId) }))),
+      items: await Promise.all(rows.map(async (row) => ({ ...row, author: row.authorId ? await getPeerSummary(db, row.authorId) : null }))),
       nextCursor: nextCursorOf(rows, limit),
       lockedCount: locked.length,
     };
@@ -50,8 +51,8 @@ export const lettersRouter = router({
 
   send: dbProcedure.input(z.object({
     recipientId: z.string().uuid(),
-    title: z.string().trim().min(1).max(200),
-    body: z.string().trim().min(1).max(20000),
+    title: ciphertextField(ENVELOPE_CT_LIMITS.title),
+    body: ciphertextField(ENVELOPE_CT_LIMITS.letterBody),
     deliverAt: z.date().optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
@@ -59,7 +60,7 @@ export const lettersRouter = router({
     const deliverAt = input.deliverAt ?? new Date();
     if (deliverAt.getTime() < Date.now() - 60_000) throw BadRequestError("Delivery time must be in the future");
     const [created] = await db.insert(letters)
-      .values({ authorId: ctx.user.id, recipientId: input.recipientId, title: input.title.trim(), body: input.body.trim(), deliverAt })
+      .values({ authorId: ctx.user.id, recipientId: input.recipientId, title: input.title, body: input.body, deliverAt })
       .returning();
     return created;
   }),

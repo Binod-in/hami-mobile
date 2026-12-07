@@ -18,6 +18,7 @@ export const UnauthorizedError = (msg: string) => new HttpError(401, msg);
 export const ForbiddenError = (msg: string) => new HttpError(403, msg);
 export const NotFoundError = (msg: string) => new HttpError(404, msg);
 export const ConflictError = (msg: string) => new HttpError(409, msg);
+export const TooManyRequestsError = () => new HttpError(429, "Too many attempts. Please try again later.");
 
 /**
  * Thrown when the server cannot serve a request because an operator-provided

@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { relationships } from "../../drizzle/schema";
+import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { dbProcedure, router } from "../_core/trpc";
 import { parseCalendarDate, requireConnectionMember } from "../authz";
 import { requireDb } from "../db";
@@ -15,7 +16,7 @@ export const relationshipsRouter = router({
 
   save: dbProcedure.input(z.object({
     connectionId: z.string().uuid(),
-    name: z.string().trim().max(160).nullable().optional(),
+    name: ciphertextField(ENVELOPE_CT_LIMITS.name).nullable().optional(),
     startDate: z.string().trim().min(1).max(32),
     mode: z.enum(["Partner", "Family", "Friends", "Private group"]).optional(),
   })).mutation(async ({ ctx, input }) => {
@@ -25,14 +26,14 @@ export const relationshipsRouter = router({
     await db.insert(relationships)
       .values({
         connectionId: input.connectionId,
-        name: input.name?.trim() || null,
+        name: input.name ?? null,
         startDate,
         mode: input.mode ?? "Partner",
       })
       .onConflictDoUpdate({
         target: relationships.connectionId,
         set: {
-          name: input.name?.trim() || null,
+          name: input.name ?? null,
           startDate,
           ...(input.mode ? { mode: input.mode } : {}),
         },

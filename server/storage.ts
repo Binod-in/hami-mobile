@@ -117,10 +117,13 @@ export async function putMediaObject(input: {
   bytes: Uint8Array;
   mimeType: string;
   maxBytes: number;
+  /** Ciphertext uploads: skip content sniffing (impossible on ciphertext) and allow tag overhead. */
+  encrypted?: boolean;
 }): Promise<{ key: string; byteSize: number }> {
   const config = requireStorageConfig();
-  const mimeType = validateImageMetadata({ mimeType: input.mimeType, byteSize: input.bytes.byteLength, maxBytes: input.maxBytes });
-  validateImageBytes(input.bytes, mimeType);
+  const budget = input.encrypted ? input.maxBytes + 64 : input.maxBytes;
+  const mimeType = validateImageMetadata({ mimeType: input.mimeType, byteSize: input.bytes.byteLength, maxBytes: budget });
+  if (!input.encrypted) validateImageBytes(input.bytes, mimeType);
   const key = buildStorageKey(input.purpose, mimeType);
   await getS3Client().send(new PutObjectCommand({
     Bucket: config.bucket,
@@ -139,12 +142,14 @@ export async function issueMediaUploadUrl(input: {
   maxBytes: number;
 }): Promise<{ key: string; url: string; expiresAt: string }> {
   const config = requireStorageConfig();
-  const mimeType = validateImageMetadata(input);
+  const mimeType = validateImageMetadata({ ...input, maxBytes: input.maxBytes + 64 });
   const key = buildStorageKey(input.purpose, mimeType);
+  // Ciphertext is always uploaded as octet-stream; the claimed image type is
+  // client-attested metadata for the database record only.
   const command = new PutObjectCommand({
     Bucket: config.bucket,
     Key: key,
-    ContentType: mimeType,
+    ContentType: "application/octet-stream",
     ContentLength: input.byteSize,
   });
   const url = await getSignedUrl(getS3Client(), command, { expiresIn: MEDIA_UPLOAD_URL_TTL_SECONDS });
@@ -153,16 +158,13 @@ export async function issueMediaUploadUrl(input: {
 
 export async function verifyUploadedObject(input: {
   key: string;
-  mimeType: string;
   maxBytes: number;
-}): Promise<{ byteSize: number; mimeType: string }> {
+}): Promise<{ byteSize: number }> {
   const config = requireStorageConfig();
-  validateImageMetadata({ mimeType: input.mimeType, byteSize: 1, maxBytes: input.maxBytes });
   const head = await getS3Client().send(new HeadObjectCommand({ Bucket: config.bucket, Key: input.key }));
   const byteSize = head.ContentLength ?? 0;
-  const mimeType = head.ContentType ?? "";
-  validateImageMetadata({ mimeType, byteSize, maxBytes: input.maxBytes });
-  return { byteSize, mimeType };
+  validateImageMetadata({ mimeType: "image/jpeg", byteSize, maxBytes: input.maxBytes + 64 });
+  return { byteSize };
 }
 
 export async function getMediaDownloadUrl(

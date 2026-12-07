@@ -1,6 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { galleryPhotos } from "../../drizzle/schema";
+import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { ConflictError, NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, mediaProcedure, router } from "../_core/trpc";
 import { getPeerSummary, requireConnectionMember } from "../authz";
@@ -50,24 +51,26 @@ export const galleryRouter = router({
   attach: mediaProcedure.input(z.object({
     connectionId: z.string().uuid(),
     storageKey: z.string().min(1).max(500),
-    caption: z.string().trim().max(280).nullable().optional(),
+    caption: ciphertextField(ENVELOPE_CT_LIMITS.caption).nullable().optional(),
     mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    wrappedDek: ciphertextField(ENVELOPE_CT_LIMITS.wrappedDek),
     width: z.number().int().positive().max(8000).optional(),
     height: z.number().int().positive().max(8000).optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
     await requireConnectionMember(db, input.connectionId, ctx.user.id);
     assertMediaKey(input.storageKey, "gallery");
-    const verified = await verifyUploadedObject({ key: input.storageKey, mimeType: input.mimeType, maxBytes: MAX_CHAT_IMAGE_BYTES });
+    const verified = await verifyUploadedObject({ key: input.storageKey, maxBytes: MAX_CHAT_IMAGE_BYTES });
     try {
       const [attached] = await db.insert(galleryPhotos)
         .values({
           connectionId: input.connectionId,
           uploadedBy: ctx.user.id,
           storageKey: input.storageKey,
-          caption: input.caption?.trim() || null,
-          mimeType: verified.mimeType,
+          caption: input.caption ?? null,
+          mimeType: input.mimeType,
           byteSize: verified.byteSize,
+          wrappedDek: input.wrappedDek,
           width: input.width,
           height: input.height,
         })

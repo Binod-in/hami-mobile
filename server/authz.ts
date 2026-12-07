@@ -12,6 +12,7 @@ import {
   conversationMembers,
   profiles,
   relationships,
+  userKeys,
   users,
   type Connection,
 } from "../drizzle/schema";
@@ -24,6 +25,8 @@ export type PeerSummary = {
   displayName: string;
   avatarUrl: string | null;
   avatarStorageKey: string | null;
+  avatarDekConnection: string | null;
+  identityPublicKey: string | null;
 };
 
 export async function requireConnectionMember(
@@ -77,11 +80,30 @@ export async function getPeerSummary(db: DbExecutor, peerUserId: string): Promis
     displayName: profiles.displayName,
     avatarUrl: profiles.avatarUrl,
     avatarStorageKey: profiles.avatarStorageKey,
-  }).from(profiles).where(eq(profiles.userId, peerUserId)).limit(1);
+    avatarDekConnection: profiles.avatarDekConnection,
+    identityPublicKey: userKeys.identityPublicKey,
+  }).from(profiles)
+    .leftJoin(userKeys, eq(userKeys.userId, profiles.userId))
+    .where(eq(profiles.userId, peerUserId))
+    .limit(1);
   if (rows[0]) return rows[0];
   const fallback = await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, peerUserId)).limit(1);
   if (!fallback[0]) return null;
-  return { userId: peerUserId, username: "", displayName: fallback[0].name ?? "Someone", avatarUrl: null, avatarStorageKey: null };
+  const key = await db.select({ identityPublicKey: userKeys.identityPublicKey }).from(userKeys).where(eq(userKeys.userId, peerUserId)).limit(1);
+  return {
+    userId: peerUserId,
+    username: "",
+    displayName: fallback[0].name ?? "Someone",
+    avatarUrl: null,
+    avatarStorageKey: null,
+    avatarDekConnection: null,
+    identityPublicKey: key[0]?.identityPublicKey ?? null,
+  };
+}
+
+export async function requireVerifiedEmail(db: DbExecutor, userId: string): Promise<void> {
+  const rows = await db.select({ emailVerifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!rows[0]?.emailVerifiedAt) throw ForbiddenError("Verify your email address to connect with your partner");
 }
 
 export async function requireRelationshipOfMember(db: DbExecutor, relationshipId: string, userId: string) {

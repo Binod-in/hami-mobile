@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { dailyUpdates } from "../../drizzle/schema";
+import { ciphertextField, ENVELOPE_CT_LIMITS } from "../../shared/crypto.js";
 import { NotFoundError } from "../../shared/_core/errors.js";
 import { dbProcedure, router } from "../_core/trpc";
 import { getPeerSummary, myConnectionIds, requireConnectionMember } from "../authz";
@@ -38,9 +39,9 @@ export const updatesRouter = router({
   }),
 
   create: dbProcedure.input(z.object({
-    title: z.string().trim().min(1).max(200),
-    body: z.string().trim().max(10000).nullable().optional(),
-    moodLabel: z.string().trim().max(32).nullable().optional(),
+    title: ciphertextField(ENVELOPE_CT_LIMITS.title),
+    body: ciphertextField(ENVELOPE_CT_LIMITS.body).nullable().optional(),
+    moodLabel: ciphertextField(ENVELOPE_CT_LIMITS.mood).nullable().optional(),
     occurredAt: z.date().optional(),
     connectionId: z.string().uuid().nullable().optional(),
   })).mutation(async ({ ctx, input }) => {
@@ -50,9 +51,9 @@ export const updatesRouter = router({
       .values({
         authorId: ctx.user.id,
         connectionId: input.connectionId ?? null,
-        title: input.title.trim(),
-        body: input.body?.trim() || null,
-        moodLabel: input.moodLabel?.trim() || null,
+        title: input.title,
+        body: input.body ?? null,
+        moodLabel: input.moodLabel ?? null,
         occurredAt: input.occurredAt ?? new Date(),
       })
       .returning();
@@ -61,9 +62,9 @@ export const updatesRouter = router({
 
   update: dbProcedure.input(z.object({
     id: z.string().uuid(),
-    title: z.string().trim().min(1).max(200).optional(),
-    body: z.string().trim().max(10000).nullable().optional(),
-    moodLabel: z.string().trim().max(32).nullable().optional(),
+    title: ciphertextField(ENVELOPE_CT_LIMITS.title).optional(),
+    body: ciphertextField(ENVELOPE_CT_LIMITS.body).nullable().optional(),
+    moodLabel: ciphertextField(ENVELOPE_CT_LIMITS.mood).nullable().optional(),
     connectionId: z.string().uuid().nullable().optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
@@ -74,9 +75,9 @@ export const updatesRouter = router({
     if (input.connectionId) await requireConnectionMember(db, input.connectionId, ctx.user.id);
     const [updated] = await db.update(dailyUpdates)
       .set({
-        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
-        ...(input.body !== undefined ? { body: input.body?.trim() || null } : {}),
-        ...(input.moodLabel !== undefined ? { moodLabel: input.moodLabel?.trim() || null } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.body !== undefined ? { body: input.body ?? null } : {}),
+        ...(input.moodLabel !== undefined ? { moodLabel: input.moodLabel ?? null } : {}),
         ...(input.connectionId !== undefined ? { connectionId: input.connectionId } : {}),
       })
       .where(eq(dailyUpdates.id, input.id))

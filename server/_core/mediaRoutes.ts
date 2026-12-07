@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import { getMediaViewerAccess } from "../db";
 import { getMediaDownloadUrl } from "../storage";
 import { HttpError, NotConfiguredError } from "../../shared/_core/errors.js";
-import { sdk } from "./sdk";
+import { authenticateHamiRequest } from "../auth/session";
 
 const STORAGE_KEY_PATTERN = /^hami\/(chat|memory|gallery|avatar)\/[0-9a-f-]+\.(jpg|png|webp)$/;
 
@@ -21,7 +21,7 @@ export function registerMediaRoutes(app: Express) {
     }
 
     try {
-      const user = await sdk.authenticateRequest(req);
+      const { user } = await authenticateHamiRequest(req);
       const access = await getMediaViewerAccess(user.id, key);
       if (!access) {
         res.status(404).json({ error: "Not found" });
@@ -36,11 +36,10 @@ export function registerMediaRoutes(app: Express) {
         return;
       }
       if (error instanceof HttpError) {
-        const status = error.statusCode === 403 ? 401 : error.statusCode;
-        res.status(status).json({ error: status === 401 ? "Not authenticated" : error.message });
+        res.status(error.statusCode).json({ error: error.message });
         return;
       }
-      console.error("[Media] failed:", error);
+      console.error("[Media] request failed");
       res.status(500).json({ error: "Media request failed" });
     }
   });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useRouter } from "expo-router";
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { Avatar, IconButton, Pill, PrimaryButton, ScreenTitle, SectionHeading, Surface } from "@/components/hami-primitives";
@@ -8,7 +8,7 @@ import { giftOptions, useHami, getDaysUntilNextDate, type Gift } from "@/lib/ham
 import { useColors } from "@/hooks/use-colors";
 import { useAccount } from "@/lib/account-context";
 
-type Panel = "connect" | "dates" | "letters" | "gifts" | "privacy" | "password" | "goals" | null;
+type Panel = "connect" | "dates" | "letters" | "gifts" | "privacy" | "password" | "delete" | "goals" | null;
 
 function FeatureRow({ icon, title, detail, onPress }: { icon: string; title: string; detail: string; onPress: () => void }) {
   const colors = useColors();
@@ -18,24 +18,55 @@ function FeatureRow({ icon, title, detail, onPress }: { icon: string; title: str
 export default function MoreScreen() {
   const colors = useColors();
   const router = useRouter();
-  const { profile, updateProfile, signOut, deleteAccount, deletedAt } = useAccount();
+  const { profile, signOut, deleteAccount, changePassword, exportData } = useAccount();
   const { connectionRequested, requestConnection, letters, sendLetter, lastGift, sendGift, partner } = useHami();
   const initials = profile?.displayName ? profile.displayName.slice(0, 2).toUpperCase() : "YOU";
   const [panel, setPanel] = useState<Panel>(null);
   const [letterTitle, setLetterTitle] = useState("");
   const [letterBody, setLetterBody] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
   const [selectedGift, setSelectedGift] = useState<Gift | null>(null);
   const [notifications, setNotifications] = useState(true);
 
   const closePanel = () => setPanel(null);
   const handleSignOut = () => { signOut(); closePanel(); router.replace("/auth"); };
-  const handleDeleteAccount = () => Alert.alert("Delete your account?", "Your account will be hidden immediately. You can restore it from the login screen during the recovery window.", [{ text: "Cancel", style: "cancel" }, { text: "Delete account", style: "destructive", onPress: () => { deleteAccount(); closePanel(); router.replace("/auth"); } }]);
-  const changePassword = () => {
-    if (newPassword.length < 6 || newPassword !== confirmPassword) return;
-    updateProfile({ passwordSet: true });
-    setNewPassword(""); setConfirmPassword(""); setPanel(null);
+  const handleDeleteAccount = () => setPanel("delete");
+  const doDeleteAccount = async () => {
+    if (!deletePassword) {
+      Alert.alert("Enter your password", "Confirm account deletion with your current password.");
+      return;
+    }
+    const result = await deleteAccount(deletePassword);
+    if (!result.ok) {
+      Alert.alert("Could not delete", result.error ?? "Please try again.");
+      return;
+    }
+    setDeletePassword("");
+    closePanel();
+    router.replace("/auth");
+  };
+  const doChangePassword = async () => {
+    if (newPassword.length < 10 || newPassword !== confirmPassword) {
+      Alert.alert("Check your passwords", "Use at least 10 characters and make both entries match.");
+      return;
+    }
+    const result = await changePassword(currentPassword, newPassword);
+    if (!result.ok) {
+      Alert.alert("Could not change password", result.error ?? "Please try again.");
+      return;
+    }
+    setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); setPanel(null);
+  };
+  const doExport = async () => {
+    try {
+      const data = await exportData();
+      await Share.share({ message: JSON.stringify(data) });
+    } catch {
+      Alert.alert("Export failed", "Please check your connection and try again.");
+    }
   };
   const createLetter = () => {
     if (!letterTitle.trim() || !letterBody.trim()) return;
@@ -51,15 +82,16 @@ export default function MoreScreen() {
       <Text style={[styles.version, { color: colors.muted }]}>HAMI · A private digital home for people you love</Text>
     </ScrollView>
 
-    <Modal visible={Boolean(panel)} animationType="slide" transparent onRequestClose={closePanel}><View style={styles.modalBackdrop}><View style={[styles.sheet, { backgroundColor: colors.background }]}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Text style={[styles.sheetEyebrow, { color: colors.primary }]}>{panel === "connect" ? "PRIVATE CONNECTION" : panel === "dates" ? "YOUR SHARED CALENDAR" : panel === "letters" ? "WRITE FOR LATER" : panel === "gifts" ? "SEND A LITTLE LOVE" : panel === "privacy" || panel === "password" ? "YOUR ACCOUNT" : "KEEP GROWING TOGETHER"}</Text><Text style={[styles.sheetTitle, { color: colors.foreground }]}>{panel === "connect" ? "Connect" : panel === "dates" ? "Important dates" : panel === "letters" ? "A new letter" : panel === "gifts" ? "Virtual gifts" : panel === "privacy" ? "Profile & privacy" : panel === "password" ? "Change password" : "Together, on purpose"}</Text></View><IconButton name="xmark" accessibilityLabel="Close" onPress={closePanel} /></View>
+    <Modal visible={Boolean(panel)} animationType="slide" transparent onRequestClose={closePanel}><View style={styles.modalBackdrop}><View style={[styles.sheet, { backgroundColor: colors.background }]}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Text style={[styles.sheetEyebrow, { color: colors.primary }]}>{panel === "connect" ? "PRIVATE CONNECTION" : panel === "dates" ? "YOUR SHARED CALENDAR" : panel === "letters" ? "WRITE FOR LATER" : panel === "gifts" ? "SEND A LITTLE LOVE" : panel === "privacy" || panel === "password" || panel === "delete" ? "YOUR ACCOUNT" : "KEEP GROWING TOGETHER"}</Text><Text style={[styles.sheetTitle, { color: colors.foreground }]}>{panel === "connect" ? "Connect" : panel === "dates" ? "Important dates" : panel === "letters" ? "A new letter" : panel === "gifts" ? "Virtual gifts" : panel === "privacy" ? "Profile & privacy" : panel === "password" ? "Change password" : panel === "delete" ? "Delete account" : "Together, on purpose"}</Text></View><IconButton name="xmark" accessibilityLabel="Close" onPress={closePanel} /></View>
 
       {panel === "connect" ? <View><View style={[styles.codeCard, { backgroundColor: "#F5E5E6" }]}><Text style={[styles.codeLabel, { color: colors.primary }]}>YOUR KURA CODE</Text><Text style={[styles.code, { color: colors.foreground }]}>KURA–7X92AB</Text><Text style={[styles.codeHint, { color: colors.muted }]}>Share this only with someone you trust.</Text></View><TextInput placeholder="Enter someone’s KURA code" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><PrimaryButton label={connectionRequested ? "Request sent" : "Send connection request"} icon={connectionRequested ? "checkmark" : "paperplane.fill"} onPress={requestConnection} /></View> : null}
       {panel === "dates" ? <View><Surface style={styles.dateCard}><View style={[styles.dateIcon, { backgroundColor: "#F5E5E6" }]}><Text style={styles.dateEmoji}>♥</Text></View><View style={styles.dateCopy}><Text style={[styles.dateTitle, { color: colors.foreground }]}>Our anniversary</Text><Text style={[styles.dateMeta, { color: colors.muted }]}>August 08 · every year</Text></View><Text style={[styles.dateCountdown, { color: colors.primary }]}>{getDaysUntilNextDate(8, 8)}d</Text></Surface><Surface style={styles.dateCard}><View style={[styles.dateIcon, { backgroundColor: "#F4EBD8" }]}><Text style={styles.dateEmoji}>✦</Text></View><View style={styles.dateCopy}><Text style={[styles.dateTitle, { color: colors.foreground }]}>Their birthday</Text><Text style={[styles.dateMeta, { color: colors.muted }]}>November 17 · every year</Text></View><Text style={[styles.dateCountdown, { color: colors.warning }]}>{getDaysUntilNextDate(11, 17)}d</Text></Surface><PrimaryButton label="Add an important date" icon="plus" onPress={() => {}} /></View> : null}
       {panel === "letters" ? <View><TextInput value={letterTitle} onChangeText={setLetterTitle} placeholder="Give your letter a title" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><TextInput value={letterBody} onChangeText={setLetterBody} placeholder="Write something they can keep..." placeholderTextColor={colors.muted} multiline style={[styles.textArea, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><Text style={[styles.helper, { color: colors.muted }]}>You can send it now or save it for a future date.</Text><PrimaryButton label="Keep this letter" icon="bookmark.fill" onPress={createLetter} /></View> : null}
       {panel === "gifts" ? <View><Text style={[styles.helper, { color: colors.muted }]}>Free gifts for the moments words can’t quite hold.</Text><View style={styles.giftGrid}>{giftOptions.map((gift) => <Pressable key={gift.id} onPress={() => setSelectedGift(gift)} style={[styles.giftCard, { backgroundColor: selectedGift?.id === gift.id ? "#F5E1E5" : colors.surface, borderColor: selectedGift?.id === gift.id ? colors.primary : colors.border }]}><Text style={styles.giftEmoji}>{gift.emoji}</Text><Text style={[styles.giftName, { color: colors.foreground }]}>{gift.name}</Text></Pressable>)}</View><PrimaryButton label={selectedGift ? `Send ${selectedGift.name.toLowerCase()}` : "Choose a gift"} icon="gift.fill" onPress={() => { if (selectedGift) { sendGift(selectedGift); setSelectedGift(null); setPanel(null); } }} /></View> : null}
       {panel === "goals" ? <View><View style={[styles.progressCard, { backgroundColor: "#EEE9F3" }]}><Text style={[styles.progressLabel, { color: colors.primary }]}>THIS MONTH’S SHARED INTENTION</Text><Text style={[styles.progressTitle, { color: colors.foreground }]}>Plan your next date</Text><View style={[styles.progressTrack, { backgroundColor: "#D8D0E0" }]}><View style={[styles.progressFill, { backgroundColor: colors.primary, width: "68%" }]} /></View><Text style={[styles.progressMeta, { color: colors.muted }]}>4 of 6 steps completed</Text></View><FeatureRow icon="＋" title="Add a dream" detail="Something to look forward to" onPress={() => {}} /><FeatureRow icon="✓" title="Mark a moment complete" detail="Celebrate the small wins" onPress={() => {}} /></View> : null}
-      {panel === "password" ? <View><Text style={[styles.helper, { color: colors.muted }]}>Choose a new password for your HAMI account. Your password is never shown in your profile.</Text><TextInput value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="New password" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><TextInput value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry placeholder="Confirm new password" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><PrimaryButton label="Save new password" icon="lock.fill" onPress={changePassword} /></View> : null}
-      {panel === "privacy" ? <View><Surface style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Profile visible to connections</Text><Text style={[styles.settingText, { color: colors.muted }]}>Only accepted connections can see it.</Text></View><Switch value={true} onValueChange={() => {}} trackColor={{ false: colors.border, true: colors.primary }} /></Surface><Surface style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Location sharing</Text><Text style={[styles.settingText, { color: colors.muted }]}>Off by default. No one is tracking you.</Text></View><Switch value={false} onValueChange={() => {}} trackColor={{ false: colors.border, true: colors.primary }} /></Surface><Surface style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Notifications</Text><Text style={[styles.settingText, { color: colors.muted }]}>Messages, dates, and letters.</Text></View><Switch value={notifications} onValueChange={setNotifications} trackColor={{ false: colors.border, true: colors.primary }} /></Surface><Pressable onPress={() => { closePanel(); router.push("/profile-settings"); }} style={[styles.accountAction, { borderColor: colors.border, backgroundColor: colors.surface }]}><Text style={[styles.accountActionText, { color: colors.foreground }]}>Edit profile</Text><Text style={[styles.accountActionHint, { color: colors.muted }]}>Name, username, and connection type</Text></Pressable><Pressable onPress={() => setPanel("password")} style={[styles.accountAction, { borderColor: colors.border, backgroundColor: colors.surface }]}><Text style={[styles.accountActionText, { color: colors.foreground }]}>Change password</Text><Text style={[styles.accountActionHint, { color: colors.muted }]}>Keep your account secure</Text></Pressable><PrimaryButton label="Log out" icon="rectangle.portrait.and.arrow.right" onPress={handleSignOut} /><Pressable onPress={handleDeleteAccount} style={styles.deleteAction}><Text style={[styles.deleteText, { color: colors.error }]}>Delete account</Text></Pressable>{deletedAt ? <Text style={[styles.privacyFooter, { color: colors.warning }]}>Account deletion is pending. Restore it from the login screen.</Text> : <Text style={[styles.privacyFooter, { color: colors.muted }]}>You can export or delete your data from account settings.</Text>}</View> : null}
+      {panel === "password" ? <View><Text style={[styles.helper, { color: colors.muted }]}>Choose a new password for your HAMI account. Your password is never shown in your profile.</Text><TextInput value={currentPassword} onChangeText={setCurrentPassword} secureTextEntry placeholder="Current password" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><TextInput value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="New password (10+ characters)" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><TextInput value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry placeholder="Confirm new password" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><PrimaryButton label="Save new password" icon="lock.fill" onPress={doChangePassword} /></View> : null}
+      {panel === "delete" ? <View><Text style={[styles.helper, { color: colors.muted }]}>This permanently deletes your account, profile, messages, memories, and photos. This cannot be undone.</Text><TextInput value={deletePassword} onChangeText={setDeletePassword} secureTextEntry placeholder="Confirm with your password" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.surface }]} /><PrimaryButton label="Delete forever" icon="trash.fill" onPress={doDeleteAccount} /></View> : null}
+      {panel === "privacy" ? <View><Surface style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Profile visible to connections</Text><Text style={[styles.settingText, { color: colors.muted }]}>Only accepted connections can see it.</Text></View><Switch value={true} onValueChange={() => {}} trackColor={{ false: colors.border, true: colors.primary }} /></Surface><Surface style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Location sharing</Text><Text style={[styles.settingText, { color: colors.muted }]}>Off by default. No one is tracking you.</Text></View><Switch value={false} onValueChange={() => {}} trackColor={{ false: colors.border, true: colors.primary }} /></Surface><Surface style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Notifications</Text><Text style={[styles.settingText, { color: colors.muted }]}>Messages, dates, and letters.</Text></View><Switch value={notifications} onValueChange={setNotifications} trackColor={{ false: colors.border, true: colors.primary }} /></Surface><Pressable onPress={() => { closePanel(); router.push("/profile-settings"); }} style={[styles.accountAction, { borderColor: colors.border, backgroundColor: colors.surface }]}><Text style={[styles.accountActionText, { color: colors.foreground }]}>Edit profile</Text><Text style={[styles.accountActionHint, { color: colors.muted }]}>Name, username, and connection type</Text></Pressable><Pressable onPress={() => setPanel("password")} style={[styles.accountAction, { borderColor: colors.border, backgroundColor: colors.surface }]}><Text style={[styles.accountActionText, { color: colors.foreground }]}>Change password</Text><Text style={[styles.accountActionHint, { color: colors.muted }]}>Keep your account secure</Text></Pressable><Pressable onPress={doExport} style={[styles.accountAction, { borderColor: colors.border, backgroundColor: colors.surface }]}><Text style={[styles.accountActionText, { color: colors.foreground }]}>Export my data</Text><Text style={[styles.accountActionHint, { color: colors.muted }]}>Download everything HAMI stores about you</Text></Pressable><PrimaryButton label="Log out" icon="rectangle.portrait.and.arrow.right" onPress={handleSignOut} /><Pressable onPress={handleDeleteAccount} style={styles.deleteAction}><Text style={[styles.deleteText, { color: colors.error }]}>Delete account</Text></Pressable><Text style={[styles.privacyFooter, { color: colors.muted }]}>Deleting your account permanently removes your data. Only you two can read what you shared.</Text></View> : null}
     </View></View></Modal>
   </ScreenContainer>;
 }
