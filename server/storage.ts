@@ -181,3 +181,51 @@ export async function deleteMediaObject(key: string): Promise<void> {
   const config = requireStorageConfig();
   await getS3Client().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
 }
+
+/** Best-effort cleanup for account/connection removal: skips silently when unconfigured, warns and continues on failure. */
+export async function deleteMediaKeysBestEffort(keys: string[]): Promise<void> {
+  if (keys.length === 0 || !isStorageConfigured()) return;
+  for (const key of keys) {
+    try {
+      await deleteMediaObject(key);
+    } catch (error) {
+      console.warn("[Storage] best-effort delete failed:", key, error);
+    }
+  }
+}
+
+const MEDIA_KEY_PATTERNS: Record<MediaPurpose, RegExp> = {
+  chat: /^hami\/chat\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
+  memory: /^hami\/memory\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
+  gallery: /^hami\/gallery\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
+  avatar: /^hami\/avatar\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
+  generated: /^hami\/generated\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
+};
+
+/** Rejects keys that were not issued by this adapter (path traversal, foreign objects, wrong purpose). */
+export function assertMediaKey(key: string, purpose: MediaPurpose): void {
+  if (!MEDIA_KEY_PATTERNS[purpose].test(key)) throw BadRequestError("That media reference is not valid");
+}
+
+/** Resolves a profile avatar to a signed URL, falling back to the legacy URL when unconfigured. */
+export async function resolveAvatarUrl(profile: {
+  avatarUrl: string | null;
+  avatarStorageKey: string | null;
+}): Promise<string | null> {
+  if (profile.avatarStorageKey && isStorageConfigured()) {
+    try {
+      return await getMediaDownloadUrl(profile.avatarStorageKey);
+    } catch {
+      return profile.avatarUrl;
+    }
+  }
+  return profile.avatarUrl;
+}
+
+/** Attaches a short-lived signed `url` to each row, or null when storage is not configured. */
+export async function withDownloadUrls<T extends { storageKey: string }>(
+  items: T[],
+): Promise<Array<T & { url: string | null }>> {
+  if (!isStorageConfigured()) return items.map((item) => ({ ...item, url: null }));
+  return Promise.all(items.map(async (item) => ({ ...item, url: await getMediaDownloadUrl(item.storageKey) })));
+}

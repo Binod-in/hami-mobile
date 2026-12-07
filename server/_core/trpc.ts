@@ -1,5 +1,5 @@
 import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from "../../shared/const.js";
-import { DatabaseNotConfiguredError, HttpError, NotConfiguredError, StorageNotConfiguredError } from "../../shared/_core/errors.js";
+import { DatabaseNotConfiguredError, HttpError, StorageNotConfiguredError } from "../../shared/_core/errors.js";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { getDb } from "../db";
@@ -30,52 +30,61 @@ const requireUser = t.middleware(async (opts) => {
 
 export const protectedProcedure = t.procedure.use(requireUser);
 
-/** Maps backend errors to explicit tRPC codes (HttpError statuses preserved, no stack traces leak). */
-function toTRPCError(error: unknown): TRPCError {
-  if (error instanceof TRPCError) return error;
-  if (error instanceof NotConfiguredError) {
-    return new TRPCError({ code: "PRECONDITION_FAILED", message: error.message, cause: error });
+type HttpErrorShape = { name: string; statusCode: number; message: string };
+
+function asHttpError(error: unknown): HttpErrorShape | null {
+  if (error instanceof HttpError) return error;
+  // Duck-typed fallback: bundlers and dev loaders can instantiate a second
+  // copy of the errors module, which defeats instanceof across the boundary.
+  const candidate = error as Partial<HttpErrorShape> | null;
+  if (
+    candidate &&
+    (candidate.name === "HttpError" || candidate.name === "NotConfiguredError") &&
+    typeof candidate.statusCode === "number" &&
+    typeof candidate.message === "string"
+  ) {
+    return candidate as HttpErrorShape;
   }
-  if (error instanceof HttpError) {
-    const code = error.statusCode === 400 ? "BAD_REQUEST"
-      : error.statusCode === 401 ? "UNAUTHORIZED"
-      : error.statusCode === 403 ? "FORBIDDEN"
-      : error.statusCode === 404 ? "NOT_FOUND"
-      : error.statusCode === 409 ? "CONFLICT"
-      : "INTERNAL_SERVER_ERROR";
-    return new TRPCError({ code, message: error.message, cause: error });
-  }
-  throw error;
+  return null;
 }
 
-function toConfigError(error: unknown): TRPCError {
-  return toTRPCError(error);
+/** Remaps an INTERNAL failure whose cause chain carries an HttpError to its explicit code. */
+function remapFromCause(error: TRPCError): TRPCError | null {
+  if (error.code !== "INTERNAL_SERVER_ERROR") return null;
+  const httpError = asHttpError(error.cause);
+  if (!httpError) return null;
+  if (httpError.name === "NotConfiguredError") {
+    return new TRPCError({ code: "PRECONDITION_FAILED", message: httpError.message, cause: error.cause });
+  }
+  const code = httpError.statusCode === 400 ? "BAD_REQUEST"
+    : httpError.statusCode === 401 ? "UNAUTHORIZED"
+    : httpError.statusCode === 403 ? "FORBIDDEN"
+    : httpError.statusCode === 404 ? "NOT_FOUND"
+    : httpError.statusCode === 409 ? "CONFLICT"
+    : "INTERNAL_SERVER_ERROR";
+  return new TRPCError({ code, message: httpError.message, cause: error.cause });
 }
 
 const requireDatabase = t.middleware(async (opts) => {
-  try {
-    if (!(await getDb())) throw DatabaseNotConfiguredError();
-    return await opts.next();
-  } catch (error) {
-    throw toConfigError(error);
-  }
+  if (!(await getDb())) throw DatabaseNotConfiguredError();
+  return opts.next();
 });
 
 const requireStorage = t.middleware(async (opts) => {
-  try {
-    if (!isStorageConfigured()) throw StorageNotConfiguredError();
-    return await opts.next();
-  } catch (error) {
-    throw toConfigError(error);
-  }
+  if (!isStorageConfigured()) throw StorageNotConfiguredError();
+  return opts.next();
 });
 
+// tRPC converts downstream throws into {ok:false} results instead of
+// rethrowing, so mapping must inspect the result (a try/catch here would
+// never run). Thrown TRPCErrors are preserved as-is by tRPC.
 const mapHttpErrors = t.middleware(async (opts) => {
-  try {
-    return await opts.next();
-  } catch (error) {
-    throw toTRPCError(error);
+  const result = await opts.next();
+  if (!result.ok) {
+    const remapped = remapFromCause(result.error);
+    if (remapped) throw remapped;
   }
+  return result;
 });
 
 /** Authenticated + database-backed procedures (explicit "not configured" when DATABASE_URL is missing). */

@@ -1,5 +1,5 @@
 {
-  "id": "ffa2d980-8719-49b6-9532-00bae8faa4fe",
+  "id": "2b7691d7-56a2-4af8-ba63-7f5ae81b9e91",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -392,6 +392,12 @@
           "notNull": true,
           "default": "'personal'"
         },
+        "personal_owner_id": {
+          "name": "personal_owner_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "title": {
           "name": "title",
           "type": "varchar(160)",
@@ -445,7 +451,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -480,7 +486,15 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "conversations_personal_owner_id_unique": {
+          "name": "conversations_personal_owner_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "personal_owner_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1655,6 +1669,18 @@
         "bio": {
           "name": "bio",
           "type": "varchar(280)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "varchar(120)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "varchar(64)",
           "primaryKey": false,
           "notNull": false
         },

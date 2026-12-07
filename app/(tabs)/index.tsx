@@ -23,7 +23,7 @@ export default function HomeScreen() {
   const colors = useColors();
   const router = useRouter();
   const { profile } = useAccount();
-  const { updates, memories, lastGift, addUpdate, partner } = useHami();
+  const { updates, memories, addUpdate, partner } = useHami();
   const displayName = profile?.displayName || "your person";
   const initials = profile?.displayName ? profile.displayName.slice(0, 2).toUpperCase() : "YOU";
   const duration = useMemo(() => partner ? getTogetherDuration(partner.relationshipStartDate) : null, [partner]);
@@ -91,7 +91,7 @@ export default function HomeScreen() {
             <QuickAction icon="+" label="Today" detail="Share your day" tint="#F7E2E2" onPress={() => setComposerOpen(true)} />
             <QuickAction icon="✦" label="Memory" detail="Keep it forever" tint="#EAE5F4" onPress={() => router.push("/memories")} />
             <QuickAction icon="✉" label="Letter" detail="Write for later" tint="#F5E8D7" onPress={() => router.push("/more")} />
-            <QuickAction icon="♥" label="Gift" detail={lastGift ? `Sent a ${lastGift.name.toLowerCase()}` : "Send a little love"} tint="#F6DFE7" onPress={() => router.push("/more")} />
+            <QuickAction icon="◍" label="Chat" detail="Talk privately" tint="#E3EDF2" onPress={() => router.push("/chat")} />
           </View>
         </View>
 

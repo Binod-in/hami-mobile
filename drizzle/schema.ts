@@ -44,6 +44,8 @@ export const profiles = pgTable("profiles", {
   displayName: varchar("display_name", { length: 120 }).notNull(),
   connectionMode: connectionModeEnum("connection_mode").default("Partner").notNull(),
   bio: varchar("bio", { length: 280 }),
+  city: varchar("city", { length: 120 }),
+  timezone: varchar("timezone", { length: 64 }),
   avatarUrl: varchar("avatar_url", { length: 500 }),
   avatarStorageKey: varchar("avatar_storage_key", { length: 500 }),
   createdAt: timestamps.createdAt,
@@ -104,13 +106,19 @@ export const conversations = pgTable("conversations", {
   id: uuid("id").defaultRandom().primaryKey(),
   connectionId: uuid("connection_id").references(() => connections.id, { onDelete: "set null" }),
   kind: conversationKindEnum("kind").default("personal").notNull(),
+  // Set only for personal conversations; the unique constraint allows many
+  // NULLs, so private conversations are unaffected while each user can own
+  // exactly one personal conversation (race-safe upsert target).
+  personalOwnerId: uuid("personal_owner_id").unique(),
   title: varchar("title", { length: 160 }),
   createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "cascade" }),
   createdAt: timestamps.createdAt,
   updatedAt: timestamps.updatedAt,
 }, (table) => ({
   createdByIdx: index("conversations_created_by_idx").on(table.createdBy),
-  connectionIdx: index("conversations_connection_idx").on(table.connectionId),
+  // One private conversation per connection; NULLs (personal conversations)
+  // are exempt from the unique constraint (race-safe upsert target).
+  connectionIdx: uniqueIndex("conversations_connection_idx").on(table.connectionId),
 }));
 
 export const conversationMembers = pgTable("conversation_members", {

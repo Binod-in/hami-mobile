@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, lt, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import {
@@ -21,13 +21,30 @@ import { DatabaseNotConfiguredError, ForbiddenError } from "../shared/_core/erro
 import { ENV } from "./_core/env";
 
 const fullSchema = { ...schema, ...relations };
-type Database = ReturnType<typeof drizzle<typeof fullSchema>>;
+export type Database = ReturnType<typeof drizzle<typeof fullSchema>>;
+export type DbTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type DbExecutor = Database | DbTransaction;
 
 let _pool: Pool | null = null;
 let _db: Database | null = null;
+let _override: Database | null = null;
 let _warnedMissingUrl = false;
 
+/** Test seam: replaces the pooled handle (e.g. with an in-memory database). Pass null to restore. */
+export function setDbOverride(db: Database | null): void {
+  _override = db;
+}
+
+/** True when the error is a PostgreSQL unique-violation (SQLSTATE 23505), possibly wrapped by Drizzle. */
+export function isUniqueViolation(error: unknown): boolean {
+  const direct = (error as { code?: string })?.code;
+  if (direct === "23505") return true;
+  const cause = (error as { cause?: { code?: string } })?.cause;
+  return cause?.code === "23505";
+}
+
 export async function getDb(): Promise<Database | null> {
+  if (_override) return _override;
   if (_db) return _db;
   if (!process.env.DATABASE_URL) {
     if (!_warnedMissingUrl) {
@@ -103,6 +120,9 @@ export async function upsertProfile(profile: InsertProfile) {
       displayName: profile.displayName,
       connectionMode: profile.connectionMode,
       avatarUrl: profile.avatarUrl ?? null,
+      bio: profile.bio ?? null,
+      city: profile.city ?? null,
+      timezone: profile.timezone ?? null,
     },
   });
   return getProfile(profile.userId);
@@ -135,20 +155,20 @@ export async function isConnectionMember(connectionId: string, userId: string): 
 
 export async function getOrCreatePersonalConversation(userId: string): Promise<string> {
   const db = await requireDb();
-  return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`);
-    const existing = await tx.select({ id: conversations.id })
-      .from(conversationMembers)
-      .innerJoin(conversations, eq(conversations.id, conversationMembers.conversationId))
-      .where(and(eq(conversationMembers.userId, userId), eq(conversations.kind, "personal")))
-      .limit(1);
-    if (existing[0]) return existing[0].id;
-    const [created] = await tx.insert(conversations)
-      .values({ kind: "personal", title: "Private home", createdBy: userId })
-      .returning({ id: conversations.id });
-    await tx.insert(conversationMembers).values({ conversationId: created.id, userId });
-    return created.id;
-  });
+  const find = () => db.select({ id: conversations.id })
+    .from(conversations)
+    .where(eq(conversations.personalOwnerId, userId))
+    .limit(1);
+  let existing = await find();
+  if (!existing[0]) {
+    await db.insert(conversations)
+      .values({ kind: "personal", personalOwnerId: userId, title: "Private home", createdBy: userId })
+      .onConflictDoNothing({ target: conversations.personalOwnerId });
+    existing = await find();
+  }
+  if (!existing[0]) throw new Error("Personal conversation could not be created");
+  await db.insert(conversationMembers).values({ conversationId: existing[0].id, userId }).onConflictDoNothing();
+  return existing[0].id;
 }
 
 export async function isConversationMember(userId: string, conversationId: string): Promise<boolean> {

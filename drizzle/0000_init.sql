@@ -36,10 +36,12 @@ CREATE TABLE "conversations" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"connection_id" uuid,
 	"kind" "conversation_kind" DEFAULT 'personal' NOT NULL,
+	"personal_owner_id" uuid,
 	"title" varchar(160),
 	"created_by" uuid NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "conversations_personal_owner_id_unique" UNIQUE("personal_owner_id")
 );
 --> statement-breakpoint
 CREATE TABLE "daily_updates" (
@@ -155,6 +157,8 @@ CREATE TABLE "profiles" (
 	"display_name" varchar(120) NOT NULL,
 	"connection_mode" "connection_mode" DEFAULT 'Partner' NOT NULL,
 	"bio" varchar(280),
+	"city" varchar(120),
+	"timezone" varchar(64),
 	"avatar_url" varchar(500),
 	"avatar_storage_key" varchar(500),
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -222,7 +226,7 @@ CREATE INDEX "connections_recipient_idx" ON "connections" USING btree ("recipien
 CREATE UNIQUE INDEX "conversation_members_idx" ON "conversation_members" USING btree ("conversation_id","user_id");--> statement-breakpoint
 CREATE INDEX "conversation_members_user_idx" ON "conversation_members" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "conversations_created_by_idx" ON "conversations" USING btree ("created_by");--> statement-breakpoint
-CREATE INDEX "conversations_connection_idx" ON "conversations" USING btree ("connection_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "conversations_connection_idx" ON "conversations" USING btree ("connection_id");--> statement-breakpoint
 CREATE INDEX "daily_updates_author_idx" ON "daily_updates" USING btree ("author_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "daily_updates_connection_idx" ON "daily_updates" USING btree ("connection_id");--> statement-breakpoint
 CREATE INDEX "gallery_photos_connection_idx" ON "gallery_photos" USING btree ("connection_id","created_at");--> statement-breakpoint
