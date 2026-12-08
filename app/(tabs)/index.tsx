@@ -4,9 +4,11 @@ import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { Avatar, BottomSheet, FieldLabel, HamiInput, HamiTextArea, IconButton, MoodOption, Pill, PrimaryButton, SectionHeading, SheetHeader, Surface } from "@/components/hami-primitives";
+import { RitualSection } from "@/components/ritual-cards";
 import { getTogetherDuration, moodOptions, useHami } from "@/lib/hami-context";
 import { daysUntilAnniversary, initialsFor } from "@/lib/utils";
 import { useMomentComposer } from "@/hooks/use-moment-composer";
+import { useSharedUpdates } from "@/hooks/use-shared-updates";
 import { useColors } from "@/hooks/use-colors";
 import { useAccount } from "@/lib/account-context";
 import { plum, radius, shadows, spacing } from "@/lib/design-tokens";
@@ -26,7 +28,8 @@ export default function HomeScreen() {
   const colors = useColors();
   const router = useRouter();
   const { profile } = useAccount();
-  const { updates, memories, addUpdate, partner } = useHami();
+  const { memories, partner } = useHami();
+  const { updates, createUpdate } = useSharedUpdates();
   const displayName = profile?.displayName || "your person";
   const initials = initialsFor(profile?.displayName, "YOU");
   const duration = useMemo(() => partner ? getTogetherDuration(partner.relationshipStartDate) : null, [partner]);
@@ -34,7 +37,7 @@ export default function HomeScreen() {
   const [composerOpen, setComposerOpen] = useState(false);
   const { title, setTitle, detail, setDetail, selectedMood, setSelectedMood, saveMoment } = useMomentComposer(moodOptions[1]);
 
-  const saveUpdate = () => saveMoment(addUpdate, () => setComposerOpen(false));
+  const saveUpdate = () => saveMoment(createUpdate, () => setComposerOpen(false));
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}>
@@ -50,7 +53,9 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        <View style={[styles.hero, { backgroundColor: plum.bg }]}>
+        <RitualSection />
+
+        <View style={[styles.hero, styles.heroGap, { backgroundColor: plum.bg }]}>
           <View style={styles.heroTop}>
             <View style={styles.partnerCluster}>
               <Avatar initials={initials} size={50} avatarUrl={profile?.avatarUrl} />
@@ -123,6 +128,7 @@ const styles = StyleSheet.create({
   eyebrow: { fontSize: 11, lineHeight: 15, fontWeight: "800", letterSpacing: 1.6, marginBottom: 6 },
   greeting: { fontSize: 26, lineHeight: 32, fontWeight: "800", letterSpacing: -0.5 },
   hero: { borderRadius: radius.xxl, padding: spacing.xl, minHeight: 258, marginBottom: 2 },
+  heroGap: { marginTop: spacing.lg },
   heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: spacing.xxl },
   partnerCluster: { flexDirection: "row", alignItems: "center" },
   avatarOverlap: { marginLeft: -17, borderWidth: 3, borderRadius: 30 },

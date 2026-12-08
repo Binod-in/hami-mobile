@@ -13,6 +13,7 @@ import { lettersRouter } from "./routers/letters";
 import { memoriesRouter } from "./routers/memories";
 import { profileRouter } from "./routers/profile";
 import { relationshipsRouter } from "./routers/relationships";
+import { ritualRouter } from "./routers/ritual";
 import { updatesRouter } from "./routers/updates";
 
 export const appRouter = router({
@@ -31,6 +32,7 @@ export const appRouter = router({
   updates: updatesRouter,
   letters: lettersRouter,
   gifts: giftsRouter,
+  ritual: ritualRouter,
 });
 
 export type AppRouter = typeof appRouter;

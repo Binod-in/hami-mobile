@@ -153,7 +153,7 @@ export function deriveConnectionKey(ownSecret: Uint8Array, peerPublic: Uint8Arra
   return key;
 }
 
-export type ContentPurpose = "chat" | "letter" | "memory" | "update" | "gallery" | "media";
+export type ContentPurpose = "chat" | "letter" | "memory" | "update" | "gallery" | "media" | "question" | "visit";
 
 export function derivePurposeKey(connectionKey: Uint8Array, purpose: ContentPurpose): Uint8Array {
   if (connectionKey.length !== 32) throw new HamiCryptoError("Invalid key length");
@@ -176,6 +176,8 @@ export const ENVELOPE_CT_LIMITS = {
   name: 2048,
   message: 2048,
   wrappedDek: 128,
+  answer: 8192,
+  place: 2048,
 } as const;
 
 export type Envelope = { v: 1; nonce: string; ct: string };

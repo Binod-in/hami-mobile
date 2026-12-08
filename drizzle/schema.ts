@@ -308,6 +308,46 @@ export const giftTransactions = pgTable("gift_transactions", {
   senderIdx: index("gift_transactions_sender_idx").on(table.senderId),
 }));
 
+export const questionCategoryEnum = pgEnum("question_category", ["fun", "deep", "future", "memories", "gratitude", "distance"]);
+
+export const questionBank = pgTable("question_bank", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  category: questionCategoryEnum("category").notNull(),
+  textEn: text("text_en").notNull(),
+  textNe: text("text_ne").notNull(),
+  active: boolean("active").default(true).notNull(),
+  createdAt: timestamps.createdAt,
+});
+
+export const coupleQuestions = pgTable("couple_questions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  connectionId: uuid("connection_id").notNull().references(() => connections.id, { onDelete: "cascade" }),
+  dayStart: timestamp("day_start", { withTimezone: true, mode: "date" }).notNull(),
+  bankId: uuid("bank_id").notNull().references(() => questionBank.id, { onDelete: "restrict" }),
+  createdAt: timestamps.createdAt,
+}, (table) => ({
+  connectionDayIdx: uniqueIndex("couple_questions_connection_day_idx").on(table.connectionId, table.dayStart),
+}));
+
+export const questionAnswers = pgTable("question_answers", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  coupleQuestionId: uuid("couple_question_id").notNull().references(() => coupleQuestions.id, { onDelete: "cascade" }),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  answerCipher: text("answer_cipher").notNull(),
+  answeredAt: timestamp("answered_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({
+  questionAuthorIdx: uniqueIndex("question_answers_question_author_idx").on(table.coupleQuestionId, table.authorId),
+}));
+
+export const coupleVisits = pgTable("couple_visits", {
+  connectionId: uuid("connection_id").primaryKey().references(() => connections.id, { onDelete: "cascade" }),
+  visitDate: date("visit_date", { mode: "date" }).notNull(),
+  placeCipher: text("place_cipher"),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamps.updatedAt,
+  createdAt: timestamps.createdAt,
+});
+
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 export type Profile = typeof profiles.$inferSelect;
@@ -344,3 +384,7 @@ export type RefreshToken = typeof refreshTokens.$inferSelect;
 export type RateLimitBucket = typeof rateLimitBuckets.$inferSelect;
 export type UserKey = typeof userKeys.$inferSelect;
 export type OauthGrant = typeof oauthGrants.$inferSelect;
+export type QuestionBankEntry = typeof questionBank.$inferSelect;
+export type CoupleQuestion = typeof coupleQuestions.$inferSelect;
+export type QuestionAnswer = typeof questionAnswers.$inferSelect;
+export type CoupleVisit = typeof coupleVisits.$inferSelect;

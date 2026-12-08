@@ -22,6 +22,13 @@
       "when": 1796644860381,
       "tag": "0002_scale",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796724297642,
+      "tag": "0003_ritual",
+      "breakpoints": true
     }
   ]
 }

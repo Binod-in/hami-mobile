@@ -7,14 +7,6 @@ export type Mood = {
   tone: string;
 };
 
-export type DailyUpdate = {
-  id: string;
-  time: string;
-  title: string;
-  detail: string;
-  mood: Mood;
-};
-
 export type Message = {
   id: string;
   text: string;
@@ -69,8 +61,6 @@ export const moodOptions: Mood[] = [
   { label: "Stressed", emoji: "~", tone: "#C98A65" },
 ];
 
-const initialUpdates: DailyUpdate[] = [];
-
 const initialMessages: Message[] = [];
 
 const initialMemories: Memory[] = [];
@@ -87,7 +77,6 @@ export const giftOptions: Gift[] = [
 ];
 
 type HamiContextValue = {
-  updates: DailyUpdate[];
   messages: Message[];
   memories: Memory[];
   letters: Letter[];
@@ -97,7 +86,6 @@ type HamiContextValue = {
   connectionStatus: ConnectionStatus;
   inviteCode: string | null;
   gallery: GalleryPhoto[];
-  addUpdate: (title: string, detail: string, mood: Mood) => void;
   addMessage: (text: string) => void;
   addMemory: (memory: Omit<Memory, "id">) => void;
   sendLetter: (title: string, body: string, deliveryLabel: string, locked: boolean) => void;
@@ -113,7 +101,6 @@ type HamiContextValue = {
 const HamiContext = createContext<HamiContextValue | null>(null);
 
 export function HamiProvider({ children }: { children: ReactNode }) {
-  const [updates, setUpdates] = useState(initialUpdates);
   const [messages, setMessages] = useState(initialMessages);
   const [memories, setMemories] = useState(initialMemories);
   const [letters, setLetters] = useState(initialLetters);
@@ -128,8 +115,7 @@ export function HamiProvider({ children }: { children: ReactNode }) {
     void AsyncStorage.getItem("hami-local-state-v2").then((raw) => {
       if (!raw) return;
       try {
-        const saved = JSON.parse(raw) as Partial<Pick<HamiContextValue, "updates" | "messages" | "memories" | "letters" | "lastGift" | "connectionRequested" | "partner" | "connectionStatus" | "inviteCode" | "gallery">>;
-        if (saved.updates) setUpdates(saved.updates);
+        const saved = JSON.parse(raw) as Partial<Pick<HamiContextValue, "messages" | "memories" | "letters" | "lastGift" | "connectionRequested" | "partner" | "connectionStatus" | "inviteCode" | "gallery">>;
         if (saved.messages) setMessages(saved.messages);
         if (saved.memories) setMemories(saved.memories);
         if (saved.letters) setLetters(saved.letters);
@@ -148,12 +134,11 @@ export function HamiProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void AsyncStorage.setItem(
       "hami-local-state-v2",
-      JSON.stringify({ updates, messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery }),
+      JSON.stringify({ messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery }),
     );
-  }, [updates, messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery]);
+  }, [messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery]);
 
   const value = useMemo<HamiContextValue>(() => ({
-    updates,
     messages,
     memories,
     letters,
@@ -163,9 +148,6 @@ export function HamiProvider({ children }: { children: ReactNode }) {
     connectionStatus,
     inviteCode,
     gallery,
-    addUpdate: (title, detail, mood) => {
-      setUpdates((current) => [{ id: `update-${Date.now()}`, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), title, detail, mood }, ...current]);
-    },
     addMessage: (text) => {
       const cleanText = text.trim();
       if (!cleanText) return;
@@ -180,7 +162,7 @@ export function HamiProvider({ children }: { children: ReactNode }) {
     acceptInvite: (code) => { const accepted = Boolean(inviteCode && code.trim().toUpperCase() === inviteCode); if (accepted) setConnectionStatus("connected"); return accepted; },
     removeConnection: () => { setPartner(null); setConnectionStatus("solo"); setInviteCode(null); setGallery([]); },
     addGalleryPhoto: (photo) => setGallery((current) => [{ ...photo, id: `photo-${Date.now()}`, createdAt: new Date().toISOString() }, ...current]),
-  }), [updates, messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery]);
+  }), [messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery]);
 
   return <HamiContext.Provider value={value}>{children}</HamiContext.Provider>;
 }
