@@ -28,6 +28,22 @@ import { checkRateLimit, rateLimitKey } from "../rateLimit";
 import { deleteMediaKeysBestEffort } from "../storage";
 
 export const accountRouter = router({
+  verifyPassword: dbProcedure
+    .input(z.object({ password: z.string().min(1).max(256) }))
+    .mutation(async ({ ctx, input }) => {
+      await checkRateLimit(rateLimitKey("account-verify", ctx.user.id), 10, 3_600_000);
+      const db = await requireDb();
+      const user = await getUserById(ctx.user.id);
+      if (!user) throw UnauthorizedError("Not authenticated");
+      if (!user.passwordHash) {
+        throw ForbiddenError("Set an account password first.");
+      }
+      if (!(await verifyPassword(user.passwordHash, input.password))) {
+        throw ForbiddenError("Your password is not correct.");
+      }
+      return { verified: true } as const;
+    }),
+
   deleteAccount: dbProcedure
     .input(z.object({ password: z.string().min(1).max(256) }))
     .mutation(async ({ ctx, input }) => {

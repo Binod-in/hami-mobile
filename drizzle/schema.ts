@@ -17,7 +17,7 @@ export const connectionModeEnum = pgEnum("connection_mode", ["Partner", "Family"
 export const inviteStatusEnum = pgEnum("invite_status", ["pending", "accepted", "declined", "revoked", "expired"]);
 export const relationshipModeEnum = pgEnum("relationship_mode", ["Partner", "Family", "Friends", "Private group"]);
 export const conversationKindEnum = pgEnum("conversation_kind", ["personal", "private"]);
-export const messageKindEnum = pgEnum("message_kind", ["text", "image"]);
+export const messageKindEnum = pgEnum("message_kind", ["text", "image", "video", "voice", "event"]);
 export const dateKindEnum = pgEnum("important_date_kind", ["anniversary", "birthday", "custom"]);
 
 const timestamps = {
@@ -102,6 +102,8 @@ export const profiles = pgTable("profiles", {
   bio: varchar("bio", { length: 280 }),
   city: varchar("city", { length: 120 }),
   timezone: varchar("timezone", { length: 64 }),
+  dobPersonal: text("dob_personal"),
+  dobConnection: text("dob_connection"),
   avatarUrl: varchar("avatar_url", { length: 500 }),
   avatarStorageKey: varchar("avatar_storage_key", { length: 500 }),
   avatarDekPersonal: text("avatar_dek_personal"),
@@ -140,7 +142,8 @@ export const relationships = pgTable("relationships", {
   id: uuid("id").defaultRandom().primaryKey(),
   connectionId: uuid("connection_id").notNull().unique().references(() => connections.id, { onDelete: "cascade" }),
   name: text("name"),
-  startDate: date("start_date", { mode: "date" }).notNull(),
+  startDate: date("start_date", { mode: "date" }),
+  anniversaryCipher: text("anniversary_cipher"),
   mode: relationshipModeEnum("mode").default("Partner").notNull(),
   createdAt: timestamps.createdAt,
   updatedAt: timestamps.updatedAt,
@@ -211,8 +214,19 @@ export const messageAttachments = pgTable("message_attachments", {
   wrappedDek: text("wrapped_dek").notNull(),
   width: integer("width"),
   height: integer("height"),
+  durationMs: integer("duration_ms"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, (table) => ({ storageKeyIdx: uniqueIndex("message_attachments_key_idx").on(table.storageKey) }));
+
+export const messageReactions = pgTable("message_reactions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  emojiCipher: text("emoji_cipher").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (table) => ({
+  messageUserIdx: uniqueIndex("message_reactions_message_user_idx").on(table.messageId, table.userId),
+}));
 
 export const memories = pgTable("memories", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -255,6 +269,7 @@ export const galleryPhotos = pgTable("gallery_photos", {
   wrappedDek: text("wrapped_dek").notNull(),
   width: integer("width"),
   height: integer("height"),
+  durationMs: integer("duration_ms"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, (table) => ({
   connectionIdx: index("gallery_photos_connection_idx").on(table.connectionId, table.createdAt),
@@ -366,6 +381,7 @@ export type ConversationMember = typeof conversationMembers.$inferSelect;
 export type Message = typeof messages.$inferSelect;
 export type InsertMessage = typeof messages.$inferInsert;
 export type MessageAttachment = typeof messageAttachments.$inferSelect;
+export type MessageReaction = typeof messageReactions.$inferSelect;
 export type Memory = typeof memories.$inferSelect;
 export type InsertMemory = typeof memories.$inferInsert;
 export type MemoryAttachment = typeof memoryAttachments.$inferSelect;

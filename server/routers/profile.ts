@@ -23,6 +23,8 @@ const profileSchema = z.object({
   bio: z.string().trim().max(280).nullable().optional(),
   city: z.string().trim().max(120).nullable().optional(),
   timezone: z.string().trim().max(64).nullable().optional(),
+  dateOfBirthPersonal: ciphertextField(ENVELOPE_CT_LIMITS.message).nullable().optional(),
+  dateOfBirthConnection: ciphertextField(ENVELOPE_CT_LIMITS.message).nullable().optional(),
 });
 
 // IANA timezone shape check only: gating on the server's ICU zone list would
@@ -48,12 +50,15 @@ export const profileRouter = router({
     const timezone = input.timezone?.trim() || null;
     if (timezone) assertTimezone(timezone);
     try {
+      const { dateOfBirthPersonal, dateOfBirthConnection, ...rest } = input;
       const saved = await upsertProfile({
         userId: ctx.user.id,
-        ...input,
+        ...rest,
         bio: input.bio?.trim() || null,
         city: input.city?.trim() || null,
         timezone,
+        dobPersonal: dateOfBirthPersonal ?? null,
+        dobConnection: dateOfBirthConnection ?? null,
       });
       return saved ? withResolvedAvatar(saved) : saved;
     } catch (error) {

@@ -24,7 +24,17 @@ import { ENV } from "./_core/env";
 export const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
 
+export const ALLOWED_VIDEO_MIME_TYPES = ["video/mp4", "video/quicktime", "video/webm"] as const;
+export type AllowedVideoMimeType = (typeof ALLOWED_VIDEO_MIME_TYPES)[number];
+
+export const ALLOWED_AUDIO_MIME_TYPES = ["audio/mp4", "audio/x-m4a", "audio/aac", "audio/mpeg", "audio/webm"] as const;
+export type AllowedAudioMimeType = (typeof ALLOWED_AUDIO_MIME_TYPES)[number];
+
+export type AllowedMediaMimeType = AllowedImageMimeType | AllowedVideoMimeType | AllowedAudioMimeType;
+
 export const MAX_CHAT_IMAGE_BYTES = 10_000_000;
+export const MAX_VIDEO_BYTES = 100_000_000;
+export const MAX_VOICE_BYTES = 25_000_000;
 export const MAX_AVATAR_BYTES = 5_000_000;
 export const MEDIA_DOWNLOAD_URL_TTL_SECONDS = 15 * 60;
 export const MEDIA_UPLOAD_URL_TTL_SECONDS = 10 * 60;
@@ -62,7 +72,7 @@ function getS3Client(): S3Client {
   return _client;
 }
 
-function extensionForMimeType(mimeType: AllowedImageMimeType): string {
+function extensionForMimeType(mimeType: AllowedMediaMimeType): string {
   switch (mimeType) {
     case "image/jpeg":
       return "jpg";
@@ -70,10 +80,25 @@ function extensionForMimeType(mimeType: AllowedImageMimeType): string {
       return "png";
     case "image/webp":
       return "webp";
+    case "video/mp4":
+      return "mp4";
+    case "video/quicktime":
+      return "mov";
+    case "video/webm":
+      return "webm";
+    case "audio/mp4":
+    case "audio/x-m4a":
+      return "m4a";
+    case "audio/aac":
+      return "aac";
+    case "audio/mpeg":
+      return "mp3";
+    case "audio/webm":
+      return "webm";
   }
 }
 
-export function buildStorageKey(purpose: MediaPurpose, mimeType: AllowedImageMimeType): string {
+export function buildStorageKey(purpose: MediaPurpose, mimeType: AllowedMediaMimeType): string {
   return `hami/${purpose}/${randomUUID()}.${extensionForMimeType(mimeType)}`;
 }
 
@@ -96,14 +121,24 @@ export function validateImageMetadata(input: {
   mimeType: string;
   byteSize: number;
   maxBytes: number;
-}): AllowedImageMimeType {
-  if (!(ALLOWED_IMAGE_MIME_TYPES as readonly string[]).includes(input.mimeType)) {
-    throw BadRequestError("Unsupported image type. Use JPEG, PNG, or WebP.");
+  allowed?: readonly string[];
+}): AllowedMediaMimeType {
+  const allowed = input.allowed ?? ALLOWED_IMAGE_MIME_TYPES;
+  if (!(allowed as readonly string[]).includes(input.mimeType)) {
+    const wantsVideo = allowed.some((mime) => mime.startsWith("video/"));
+    const wantsAudio = allowed.some((mime) => mime.startsWith("audio/"));
+    throw BadRequestError(
+      wantsVideo && wantsAudio
+        ? "Unsupported file type. Use an image, video, or voice recording."
+        : wantsVideo
+          ? "Unsupported file type. Use JPEG, PNG, WebP, MP4, MOV, or WebM."
+          : "Unsupported image type. Use JPEG, PNG, or WebP.",
+    );
   }
   if (!Number.isInteger(input.byteSize) || input.byteSize <= 0 || input.byteSize > input.maxBytes) {
-    throw BadRequestError(`Image must be between 1 byte and ${input.maxBytes} bytes.`);
+    throw BadRequestError(`File must be between 1 byte and ${input.maxBytes} bytes.`);
   }
-  return input.mimeType as AllowedImageMimeType;
+  return input.mimeType as AllowedMediaMimeType;
 }
 
 export function validateImageBytes(bytes: Uint8Array, claimedMimeType: AllowedImageMimeType): void {
@@ -117,13 +152,17 @@ export async function putMediaObject(input: {
   bytes: Uint8Array;
   mimeType: string;
   maxBytes: number;
+  allowed?: readonly string[];
   /** Ciphertext uploads: skip content sniffing (impossible on ciphertext) and allow tag overhead. */
   encrypted?: boolean;
 }): Promise<{ key: string; byteSize: number }> {
   const config = requireStorageConfig();
   const budget = input.encrypted ? input.maxBytes + 64 : input.maxBytes;
-  const mimeType = validateImageMetadata({ mimeType: input.mimeType, byteSize: input.bytes.byteLength, maxBytes: budget });
-  if (!input.encrypted) validateImageBytes(input.bytes, mimeType);
+  const mimeType = validateImageMetadata({ mimeType: input.mimeType, byteSize: input.bytes.byteLength, maxBytes: budget, allowed: input.allowed });
+  if (!input.encrypted) {
+    if (mimeType.startsWith("video/")) throw BadRequestError("Only encrypted video uploads are supported.");
+    validateImageBytes(input.bytes, mimeType as AllowedImageMimeType);
+  }
   const key = buildStorageKey(input.purpose, mimeType);
   await getS3Client().send(new PutObjectCommand({
     Bucket: config.bucket,
@@ -140,9 +179,10 @@ export async function issueMediaUploadUrl(input: {
   mimeType: string;
   byteSize: number;
   maxBytes: number;
+  allowed?: readonly string[];
 }): Promise<{ key: string; url: string; expiresAt: string }> {
   const config = requireStorageConfig();
-  const mimeType = validateImageMetadata({ ...input, maxBytes: input.maxBytes + 64 });
+  const mimeType = validateImageMetadata({ ...input, maxBytes: input.maxBytes + 64, allowed: input.allowed });
   const key = buildStorageKey(input.purpose, mimeType);
   // Ciphertext is always uploaded as octet-stream; the claimed image type is
   // client-attested metadata for the database record only.
@@ -197,9 +237,9 @@ export async function deleteMediaKeysBestEffort(keys: string[]): Promise<void> {
 }
 
 const MEDIA_KEY_PATTERNS: Record<MediaPurpose, RegExp> = {
-  chat: /^hami\/chat\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
+  chat: /^hami\/chat\/[0-9a-f-]{36}\.(jpg|png|webp|mp4|mov|webm|m4a|aac|mp3)$/,
   memory: /^hami\/memory\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
-  gallery: /^hami\/gallery\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
+  gallery: /^hami\/gallery\/[0-9a-f-]{36}\.(jpg|png|webp|mp4|mov|webm)$/,
   avatar: /^hami\/avatar\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
   generated: /^hami\/generated\/[0-9a-f-]{36}\.(jpg|png|webp)$/,
 };

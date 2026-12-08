@@ -17,17 +17,19 @@ export const relationshipsRouter = router({
   save: dbProcedure.input(z.object({
     connectionId: z.string().uuid(),
     name: ciphertextField(ENVELOPE_CT_LIMITS.name).nullable().optional(),
-    startDate: z.string().trim().min(1).max(32),
+    startDate: z.string().trim().min(1).max(32).optional(),
+    anniversary: ciphertextField(ENVELOPE_CT_LIMITS.message).nullable().optional(),
     mode: z.enum(["Partner", "Family", "Friends", "Private group"]).optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
     await requireConnectionMember(db, input.connectionId, ctx.user.id);
-    const startDate = parseCalendarDate(input.startDate);
+    const startDate = input.startDate ? parseCalendarDate(input.startDate) : null;
     await db.insert(relationships)
       .values({
         connectionId: input.connectionId,
         name: input.name ?? null,
         startDate,
+        anniversaryCipher: input.anniversary ?? null,
         mode: input.mode ?? "Partner",
       })
       .onConflictDoUpdate({
@@ -35,6 +37,7 @@ export const relationshipsRouter = router({
         set: {
           name: input.name ?? null,
           startDate,
+          anniversaryCipher: input.anniversary ?? null,
           ...(input.mode ? { mode: input.mode } : {}),
         },
       });

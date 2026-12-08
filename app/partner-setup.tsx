@@ -1,14 +1,18 @@
 import { useState } from "react";
-import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { showAlert } from "@/lib/alert";
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { BackHeader, FieldLabel, HamiInput, HamiTextArea, PrimaryButton } from "@/components/hami-primitives";
 import { useHami, type PartnerProfile } from "@/lib/hami-context";
+import { useAccount } from "@/lib/account-context";
+import { encryptText, isUnlocked } from "@/lib/hami-crypto";
 import { pickImageFile } from "@/lib/media-picker";
 import { initialsFor } from "@/lib/utils";
 import { useColors } from "@/hooks/use-colors";
 import { radius, spacing, tap } from "@/lib/design-tokens";
+import { trpc } from "@/lib/trpc";
 
 const types: PartnerProfile["relationshipType"][] = ["Partner", "Family", "Friends", "Private group"];
 
@@ -16,6 +20,9 @@ export default function PartnerSetupScreen() {
   const colors = useColors();
   const router = useRouter();
   const { partner, savePartner } = useHami();
+  const { e2eeStatus } = useAccount();
+  const connectionsQuery = trpc.connections.list.useQuery(undefined, { refetchOnWindowFocus: false });
+  const saveRelationship = trpc.relationships.save.useMutation();
   const [name, setName] = useState(partner?.name ?? "");
   const [bio, setBio] = useState(partner?.bio ?? "");
   const [avatarUrl, setAvatarUrl] = useState(partner?.avatarUrl ?? "");
@@ -30,10 +37,26 @@ export default function PartnerSetupScreen() {
 
   const save = () => {
     if (!name.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(startDate.trim()) || Number.isNaN(new Date(startDate).getTime())) {
-      Alert.alert("Add the missing details", "Enter their name and a valid start date in YYYY-MM-DD format.");
+      showAlert("Add the missing details", "Enter their name and a valid start date in YYYY-MM-DD format.");
       return;
     }
     savePartner({ name: name.trim(), bio: bio.trim(), avatarUrl, relationshipType, relationshipStartDate: startDate.trim() });
+    const connection = connectionsQuery.data?.[0] ?? null;
+    const peerKey = connection?.peer?.identityPublicKey ?? null;
+    if (connection && peerKey && e2eeStatus === "ready" && isUnlocked()) {
+      void saveRelationship.mutateAsync({
+        connectionId: connection.id,
+        anniversary: encryptText(connection.id, peerKey, "dates", startDate.trim()),
+        mode: relationshipType,
+      }).then(
+        () => router.replace("/"),
+        () => {
+          showAlert("Anniversary not shared", "Your details are saved on this device, but the shared anniversary didn't save. Check your connection and re-save.");
+          router.replace("/");
+        },
+      );
+      return;
+    }
     router.replace("/");
   };
 

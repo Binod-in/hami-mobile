@@ -32,10 +32,10 @@ function testSeed(byte: number): Uint8Array {
 }
 
 describe("recovery phrases", () => {
-  it("generates 24-word valid phrases with round-tripping seeds", () => {
+  it("generates 12-word valid phrases with round-tripping seeds", () => {
     const { phrase, entropyHex } = generateRecoveryPhrase();
-    expect(phrase.split(" ")).toHaveLength(24);
-    expect(entropyHex).toMatch(/^[0-9a-f]{64}$/);
+    expect(phrase.split(" ")).toHaveLength(12);
+    expect(entropyHex).toMatch(/^[0-9a-f]{32}$/);
     expect(Buffer.from(seedFromPhrase(phrase)).equals(Buffer.from(seedFromEntropyHex(entropyHex)))).toBe(true);
     expect(entropyHexFromPhrase(phrase)).toBe(entropyHex);
   });
@@ -43,9 +43,15 @@ describe("recovery phrases", () => {
   it("rejects invalid phrases", () => {
     expect(() => seedFromPhrase("abandon ".repeat(23).trim())).toThrow(HamiCryptoError);
     expect(() => seedFromPhrase("not a real phrase at all")).toThrow(HamiCryptoError);
+    // Fixed BIP39 vector: 11x "abandon" + "about" is valid; 12x "abandon" breaks
+    // the checksum. (Tampering a random phrase with another valid word is only
+    // probabilistically invalid — 1/16 valid for 12 words — so it flaked.)
+    const valid = `${"abandon ".repeat(11)}about`;
+    expect(() => seedFromPhrase(valid)).not.toThrow();
+    expect(() => seedFromPhrase("abandon ".repeat(12).trim())).toThrow(HamiCryptoError);
     const { phrase } = generateRecoveryPhrase();
     const words = phrase.split(" ");
-    words[0] = words[0] === "abandon" ? "ability" : "abandon";
+    words[0] = "zzzznotaword";
     expect(() => seedFromPhrase(words.join(" "))).toThrow(HamiCryptoError);
   });
 

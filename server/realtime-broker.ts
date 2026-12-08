@@ -2,13 +2,16 @@ import { createClient, type RedisClientType } from "redis";
 import superjson from "superjson";
 
 export type ReadEvent = { userId: string; lastReadAt: Date };
+export type ReactionEvent = { messageId: string; userId: string; emojiCipher: string | null };
 
 export interface RealtimeBroker {
   readonly mode: "memory" | "redis";
   publishMessage(conversationId: string, message: unknown): void;
   publishRead(conversationId: string, event: ReadEvent): void;
+  publishReaction(conversationId: string, event: ReactionEvent): void;
   subscribeMessages(conversationId: string, listener: (message: unknown) => void): () => void;
   subscribeReads(conversationId: string, listener: (event: ReadEvent) => void): () => void;
+  subscribeReactions(conversationId: string, listener: (event: ReactionEvent) => void): () => void;
   clear?(): void;
 }
 
@@ -27,6 +30,7 @@ class MemoryBroker implements RealtimeBroker {
   readonly mode = "memory" as const;
   private messageTopics = new Map<string, Set<(message: unknown) => void>>();
   private readTopics = new Map<string, Set<(event: ReadEvent) => void>>();
+  private reactionTopics = new Map<string, Set<(event: ReactionEvent) => void>>();
 
   publishMessage(conversationId: string, message: unknown): void {
     fanOut(this.messageTopics.get(conversationId), message);
@@ -34,6 +38,10 @@ class MemoryBroker implements RealtimeBroker {
 
   publishRead(conversationId: string, event: ReadEvent): void {
     fanOut(this.readTopics.get(conversationId), event);
+  }
+
+  publishReaction(conversationId: string, event: ReactionEvent): void {
+    fanOut(this.reactionTopics.get(conversationId), event);
   }
 
   subscribeMessages(conversationId: string, listener: (message: unknown) => void): () => void {
@@ -62,9 +70,23 @@ class MemoryBroker implements RealtimeBroker {
     };
   }
 
+  subscribeReactions(conversationId: string, listener: (event: ReactionEvent) => void): () => void {
+    let set = this.reactionTopics.get(conversationId);
+    if (!set) {
+      set = new Set();
+      this.reactionTopics.set(conversationId, set);
+    }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) this.reactionTopics.delete(conversationId);
+    };
+  }
+
   clear(): void {
     this.messageTopics.clear();
     this.readTopics.clear();
+    this.reactionTopics.clear();
   }
 }
 
@@ -75,6 +97,7 @@ class RedisBroker implements RealtimeBroker {
   private ready: Promise<void>;
   private messageListeners = new Map<string, Set<(message: unknown) => void>>();
   private readListeners = new Map<string, Set<(event: ReadEvent) => void>>();
+  private reactionListeners = new Map<string, Set<(event: ReactionEvent) => void>>();
 
   constructor(url: string) {
     const pub = createClient({ url });
@@ -90,7 +113,7 @@ class RedisBroker implements RealtimeBroker {
     this.ready.catch((error: unknown) => console.error("[Realtime] redis unavailable, retrying in background:", describeError(error)));
   }
 
-  private channel(conversationId: string, kind: "messages" | "reads"): string {
+  private channel(conversationId: string, kind: "messages" | "reads" | "reactions"): string {
     return `hami:conv:${conversationId}:${kind}`;
   }
 
@@ -120,6 +143,13 @@ class RedisBroker implements RealtimeBroker {
     const payload = superjson.stringify(event);
     void this.ready
       .then(() => this.pub.publish(this.channel(conversationId, "reads"), payload))
+      .catch((error: unknown) => console.error("[Realtime] publish failed:", describeError(error)));
+  }
+
+  publishReaction(conversationId: string, event: ReactionEvent): void {
+    const payload = superjson.stringify(event);
+    void this.ready
+      .then(() => this.pub.publish(this.channel(conversationId, "reactions"), payload))
       .catch((error: unknown) => console.error("[Realtime] publish failed:", describeError(error)));
   }
 
@@ -154,6 +184,24 @@ class RedisBroker implements RealtimeBroker {
       set.delete(listener);
       if (set.size === 0) {
         this.readListeners.delete(channel);
+        void this.ready.then(() => this.sub.unsubscribe(channel)).catch(() => undefined);
+      }
+    };
+  }
+
+  subscribeReactions(conversationId: string, listener: (event: ReactionEvent) => void): () => void {
+    const channel = this.channel(conversationId, "reactions");
+    let set = this.reactionListeners.get(channel);
+    if (!set) {
+      set = new Set();
+      this.reactionListeners.set(channel, set);
+      void this.ensureSubscribed(channel, (payload) => fanOut(this.reactionListeners.get(channel), superjson.parse<ReactionEvent>(payload)));
+    }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) {
+        this.reactionListeners.delete(channel);
         void this.ready.then(() => this.sub.unsubscribe(channel)).catch(() => undefined);
       }
     };

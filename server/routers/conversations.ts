@@ -12,7 +12,7 @@ export type ConversationSummary = {
   title: string | null;
   updatedAt: Date;
   peers: Array<PeerSummary | null>;
-  lastMessage: { id: string; senderId: string; body: string | null; kind: "text" | "image"; createdAt: Date } | null;
+  lastMessage: { id: string; senderId: string; body: string | null; kind: "text" | "image" | "video" | "voice" | "event"; createdAt: Date } | null;
   unreadCount: number;
   readStates: Array<{ userId: string; lastReadAt: Date | null }>;
 };

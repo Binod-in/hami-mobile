@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import {
   connections,
   conversationMembers,
+  conversations,
   profiles,
   relationships,
   userKeys,
@@ -27,6 +28,7 @@ export type PeerSummary = {
   avatarStorageKey: string | null;
   avatarDekConnection: string | null;
   identityPublicKey: string | null;
+  dateOfBirth: string | null;
 };
 
 export async function requireConnectionMember(
@@ -67,6 +69,21 @@ export async function requireConversationMember(db: DbExecutor, conversationId: 
   return rows[0];
 }
 
+/**
+ * Media gate: membership plus an accepted partner connection. Personal
+ * (solo) conversations have no connectionId, so every media surface that
+ * calls this — chat photos/videos/voice, gallery uploads — rejects solo
+ * accounts before touching storage.
+ */
+export async function requireCoupleConversation(db: DbExecutor, conversationId: string, userId: string) {
+  await requireConversationMember(db, conversationId, userId);
+  const rows = await db.select({ connectionId: conversations.connectionId }).from(conversations)
+    .where(eq(conversations.id, conversationId))
+    .limit(1);
+  if (!rows[0]?.connectionId) throw ForbiddenError("Connect with your partner to share media");
+  return rows[0];
+}
+
 export async function myConnectionIds(db: DbExecutor, userId: string): Promise<string[]> {
   const rows = await db.select({ id: connections.id }).from(connections)
     .where(or(eq(connections.requesterId, userId), eq(connections.recipientId, userId)));
@@ -98,6 +115,7 @@ export async function getPeerSummary(db: DbExecutor, peerUserId: string): Promis
     avatarStorageKey: profiles.avatarStorageKey,
     avatarDekConnection: profiles.avatarDekConnection,
     identityPublicKey: userKeys.identityPublicKey,
+    dateOfBirth: profiles.dobConnection,
   }).from(profiles)
     .leftJoin(userKeys, eq(userKeys.userId, profiles.userId))
     .where(eq(profiles.userId, peerUserId))
@@ -114,6 +132,7 @@ export async function getPeerSummary(db: DbExecutor, peerUserId: string): Promis
     avatarStorageKey: null,
     avatarDekConnection: null,
     identityPublicKey: key[0]?.identityPublicKey ?? null,
+    dateOfBirth: null,
   };
 }
 

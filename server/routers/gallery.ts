@@ -8,10 +8,13 @@ import { cachedPeerSummaries, requireConnectionMember } from "../authz";
 import { isUniqueViolation, requireDb } from "../db";
 import { beforeCursor, clampLimit, cursorSchema, nextCursorOf } from "../listing";
 import {
+  ALLOWED_IMAGE_MIME_TYPES,
+  ALLOWED_VIDEO_MIME_TYPES,
   assertMediaKey,
   deleteMediaKeysBestEffort,
   issueMediaUploadUrl,
   MAX_CHAT_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
   verifyUploadedObject,
   withDownloadUrls,
 } from "../storage";
@@ -41,27 +44,36 @@ export const galleryRouter = router({
 
   issueUploadUrl: mediaProcedure.input(z.object({
     connectionId: z.string().uuid(),
-    mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
-    byteSize: z.number().int().positive().max(MAX_CHAT_IMAGE_BYTES),
+    mimeType: z.enum([...ALLOWED_IMAGE_MIME_TYPES, ...ALLOWED_VIDEO_MIME_TYPES]),
+    byteSize: z.number().int().positive().max(MAX_VIDEO_BYTES),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
     await requireConnectionMember(db, input.connectionId, ctx.user.id);
-    return issueMediaUploadUrl({ purpose: "gallery", mimeType: input.mimeType, byteSize: input.byteSize, maxBytes: MAX_CHAT_IMAGE_BYTES });
+    const maxBytes = input.mimeType.startsWith("video/") ? MAX_VIDEO_BYTES : MAX_CHAT_IMAGE_BYTES;
+    return issueMediaUploadUrl({
+      purpose: "gallery",
+      mimeType: input.mimeType,
+      byteSize: input.byteSize,
+      maxBytes,
+      allowed: [...ALLOWED_IMAGE_MIME_TYPES, ...ALLOWED_VIDEO_MIME_TYPES],
+    });
   }),
 
   attach: mediaProcedure.input(z.object({
     connectionId: z.string().uuid(),
     storageKey: z.string().min(1).max(500),
     caption: ciphertextField(ENVELOPE_CT_LIMITS.caption).nullable().optional(),
-    mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    mimeType: z.enum([...ALLOWED_IMAGE_MIME_TYPES, ...ALLOWED_VIDEO_MIME_TYPES]),
     wrappedDek: ciphertextField(ENVELOPE_CT_LIMITS.wrappedDek),
     width: z.number().int().positive().max(8000).optional(),
     height: z.number().int().positive().max(8000).optional(),
+    durationMs: z.number().int().positive().max(3_600_000).optional(),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
     await requireConnectionMember(db, input.connectionId, ctx.user.id);
     assertMediaKey(input.storageKey, "gallery");
-    const verified = await verifyUploadedObject({ key: input.storageKey, maxBytes: MAX_CHAT_IMAGE_BYTES });
+    const maxBytes = input.mimeType.startsWith("video/") ? MAX_VIDEO_BYTES : MAX_CHAT_IMAGE_BYTES;
+    const verified = await verifyUploadedObject({ key: input.storageKey, maxBytes });
     try {
       const [attached] = await db.insert(galleryPhotos)
         .values({
@@ -74,6 +86,7 @@ export const galleryRouter = router({
           wrappedDek: input.wrappedDek,
           width: input.width,
           height: input.height,
+          durationMs: input.durationMs,
         })
         .returning();
       const [withUrl] = await withDownloadUrls([attached]);

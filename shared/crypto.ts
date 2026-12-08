@@ -2,7 +2,7 @@
 // test harness (never by request paths: the server must not decrypt).
 //
 // Design (couples-only v1):
-// - Recovery phrase (BIP39, 24 words, 256-bit entropy) is the root secret.
+// - Recovery phrase (BIP39, 12 words, 128-bit entropy) is the root secret.
 //   Identity keypair = HKDF(seed, "hami-identity-v1"), X25519.
 //   Personal key (unshared content) = HKDF(seed, "hami-personal-v1").
 // - Connection key = HKDF(X25519(ownSecret, peerPublic), salt=connectionId).
@@ -20,6 +20,8 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { entropyToMnemonic, mnemonicToEntropy, mnemonicToSeedSync, validateMnemonic } from "bip39";
+
+export { entropyToMnemonic };
 import { z } from "zod";
 
 export class HamiCryptoError extends Error {
@@ -93,7 +95,8 @@ export function base64UrlToBytes(input: string): Uint8Array {
 const utf8Encode = (value: string): Uint8Array => new TextEncoder().encode(value);
 const utf8Decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
-export const RECOVERY_ENTROPY_BYTES = 32;
+export const RECOVERY_ENTROPY_BYTES = 16;
+export const RECOVERY_WORD_COUNT = 12;
 
 export function generateRecoveryPhrase(): { phrase: string; entropyHex: string } {
   const entropy = randomSource(RECOVERY_ENTROPY_BYTES);
@@ -118,7 +121,7 @@ export function entropyHexFromPhrase(phrase: string): string {
 }
 
 export function seedFromEntropyHex(entropyHex: string): Uint8Array {
-  if (!/^[0-9a-f]{64}$/i.test(entropyHex.trim())) throw new HamiCryptoError("Stored key material is corrupt");
+  if (!/^([0-9a-f]{32}|[0-9a-f]{64})$/i.test(entropyHex.trim())) throw new HamiCryptoError("Stored key material is corrupt");
   return mnemonicToSeedSync(entropyToMnemonic(entropyHex.trim().toLowerCase()));
 }
 
@@ -153,7 +156,7 @@ export function deriveConnectionKey(ownSecret: Uint8Array, peerPublic: Uint8Arra
   return key;
 }
 
-export type ContentPurpose = "chat" | "letter" | "memory" | "update" | "gallery" | "media" | "question" | "visit";
+export type ContentPurpose = "chat" | "letter" | "memory" | "update" | "gallery" | "media" | "question" | "visit" | "dates";
 
 export function derivePurposeKey(connectionKey: Uint8Array, purpose: ContentPurpose): Uint8Array {
   if (connectionKey.length !== 32) throw new HamiCryptoError("Invalid key length");
@@ -178,6 +181,7 @@ export const ENVELOPE_CT_LIMITS = {
   wrappedDek: 128,
   answer: 8192,
   place: 2048,
+  reaction: 512,
 } as const;
 
 export type Envelope = { v: 1; nonce: string; ct: string };

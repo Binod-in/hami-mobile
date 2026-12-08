@@ -52,7 +52,7 @@ export default function RestoreKeysScreen() {
             onChangeText={(value) => { setPhrase(value); setError(""); }}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="your 24 recovery words…"
+            placeholder="your 12 recovery words…"
             style={styles.phraseInput}
           />
           <FormError message={error} />

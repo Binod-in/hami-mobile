@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { Avatar, BottomSheet, FieldLabel, HamiInput, HamiTextArea, IconButton, MoodOption, Pill, PrimaryButton, SectionHeading, SheetHeader, Surface } from "@/components/hami-primitives";
 import { RitualSection } from "@/components/ritual-cards";
+import { SurpriseCards, UpcomingDatesCard } from "@/components/couple-date-cards";
 import { getTogetherDuration, moodOptions, useHami } from "@/lib/hami-context";
 import { daysUntilAnniversary, initialsFor } from "@/lib/utils";
 import { useMomentComposer } from "@/hooks/use-moment-composer";
@@ -53,7 +54,9 @@ export default function HomeScreen() {
           </View>
         </View>
 
+        <SurpriseCards />
         <RitualSection />
+        <UpcomingDatesCard />
 
         <View style={[styles.hero, styles.heroGap, { backgroundColor: plum.bg }]}>
           <View style={styles.heroTop}>

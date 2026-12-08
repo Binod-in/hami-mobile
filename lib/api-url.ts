@@ -29,6 +29,10 @@ export function getApiBaseUrl(): string {
     if (apiHostname !== hostname) {
       return `${protocol}//${apiHostname}`;
     }
+    // Web has no same-origin API (Metro serves no /api/*), so an empty base
+    // can only fail: default web builds to the live API. Native dev keeps the
+    // empty default and must set EXPO_PUBLIC_API_BASE_URL explicitly.
+    return PRODUCTION_API_BASE_URL;
   }
 
   // Fallback to empty (will use relative URL)

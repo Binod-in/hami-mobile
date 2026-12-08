@@ -1,8 +1,10 @@
 import { useMemo } from "react";
 import { Alert } from "react-native";
+import { showAlert } from "@/lib/alert";
 
 import { decryptText, encryptText, HamiCryptoError, isUnlocked } from "@/lib/hami-crypto";
 import { useAccount } from "@/lib/account-context";
+import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { trpc } from "@/lib/trpc";
 
 export type RitualQuestion = {
@@ -56,6 +58,7 @@ export function useRitual() {
 
   const answerMutation = trpc.ritual.answer.useMutation({ onSuccess: invalidateRitual });
   const visitMutation = trpc.ritual.visitSet.useMutation({ onSuccess: invalidateRitual });
+  useRefreshOnFocus(invalidateRitual);
 
   const decryptAnswer = (cipher: string | null): { text: string | null; locked: boolean } => {
     if (!cipher) return { text: null, locked: false };
@@ -143,21 +146,21 @@ export function useRitual() {
 
   const submitAnswer = async (text: string): Promise<boolean> => {
     if (!connection || !peerKey || !cryptoReady) {
-      Alert.alert("Not ready yet", "Unlock your keys and wait for your partner's encryption setup before answering.");
+      showAlert("Not ready yet", "Unlock your keys and wait for your partner's encryption setup before answering.");
       return false;
     }
     try {
       await answerMutation.mutateAsync({ answer: encryptText(connection.id, peerKey, "question", text) });
       return true;
     } catch {
-      Alert.alert("Answer not saved", "Please check your connection and try again.");
+      showAlert("Answer not saved", "Please check your connection and try again.");
       return false;
     }
   };
 
   const saveVisit = async (date: string, placeText: string): Promise<boolean> => {
     if (!connection || !peerKey || !cryptoReady) {
-      Alert.alert("Not ready yet", "Unlock your keys and wait for your partner's encryption setup first.");
+      showAlert("Not ready yet", "Unlock your keys and wait for your partner's encryption setup first.");
       return false;
     }
     try {
@@ -167,7 +170,7 @@ export function useRitual() {
       });
       return true;
     } catch {
-      Alert.alert("Visit not saved", "Use a valid date (YYYY-MM-DD), today or later.");
+      showAlert("Visit not saved", "Use a valid date (YYYY-MM-DD), today or later.");
       return false;
     }
   };

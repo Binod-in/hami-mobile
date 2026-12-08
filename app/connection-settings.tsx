@@ -1,41 +1,66 @@
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { showAlert } from "@/lib/alert";
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { ActionRow, BackHeader, EmptyState, PrimaryButton, Surface } from "@/components/hami-primitives";
 import { useHami } from "@/lib/hami-context";
 import { useColors } from "@/hooks/use-colors";
+import { trpc } from "@/lib/trpc";
 import { spacing, tap } from "@/lib/design-tokens";
 
 export default function ConnectionSettingsScreen() {
   const colors = useColors();
   const router = useRouter();
   const { partner, removeConnection } = useHami();
+  const connectionsQuery = trpc.connections.list.useQuery(undefined, { refetchOnWindowFocus: false });
+  const removeMutation = trpc.connections.remove.useMutation();
+  const utils = trpc.useUtils();
+  const connection = connectionsQuery.data?.[0] ?? null;
+  const displayName = partner?.name || connection?.peer?.displayName || "Your person";
 
-  if (!partner) {
+  if (!partner && !connection) {
     return (
       <ScreenContainer className="px-5 pt-4" edges={["top", "bottom", "left", "right"]}>
         <View style={styles.emptyWrap}>
           <EmptyState
             glyph="⌁"
             title="No connected person yet."
-            body="Add someone to manage their shared details here."
-            action={<PrimaryButton label="Add your person" icon="heart.fill" onPress={() => router.push("/partner-setup")} />}
+            body="Connect with your partner first, then manage your shared details here."
+            action={<PrimaryButton label="Invite your person" icon="paperplane.fill" onPress={() => router.push("/invite")} />}
           />
         </View>
       </ScreenContainer>
     );
   }
 
-  const remove = () => Alert.alert("Remove this connection?", `This will remove ${partner.name} and restore your solo private home. Your personal account will remain active.`, [{ text: "Keep connection", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => { removeConnection(); router.replace("/"); } }]);
+  const remove = () => showAlert("Remove this connection?", `This will remove ${displayName} and restore your solo private home. Shared chats, gallery photos, and letters stay unreadable afterwards. Your personal account will remain active.`, [
+    { text: "Keep connection", style: "cancel" },
+    {
+      text: "Remove", style: "destructive", onPress: () => {
+        void (async () => {
+          try {
+            if (connection) await removeMutation.mutateAsync({ connectionId: connection.id });
+          } catch {
+            showAlert("Could not remove", "Please check your connection and try again.");
+            return;
+          }
+          removeConnection();
+          void utils.connections.list.invalidate();
+          router.replace("/");
+        })();
+      },
+    },
+  ]);
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "bottom", "left", "right"]}>
       <BackHeader eyebrow="CONNECTION SETTINGS" title="Your shared space" subtitle="Manage who appears in your relationship story." onBack={() => router.back()} />
       <Surface style={styles.card}>
-        <Text style={[styles.cardTitle, { color: colors.foreground }]}>{partner.name}</Text>
-        <Text style={[styles.cardBody, { color: colors.muted }]}>{partner.relationshipType} · {partner.relationshipStartDate}</Text>
-        <Text style={[styles.cardBody, { color: colors.muted }]}>{partner.bio || "No private details added yet."}</Text>
+        <Text style={[styles.cardTitle, { color: colors.foreground }]}>{displayName}</Text>
+        {partner ? <Text style={[styles.cardBody, { color: colors.muted }]}>{partner.relationshipType} · {partner.relationshipStartDate}</Text> : null}
+        {connection?.peer ? <Text style={[styles.cardBody, { color: colors.muted }]}>Connected account{connection.peer.username ? ` · @${connection.peer.username}` : ""}</Text> : null}
+        <Text style={[styles.cardBody, { color: colors.muted }]}>{partner?.bio || "No private details added yet."}</Text>
       </Surface>
       <PrimaryButton label="Edit partner details" icon="pencil" onPress={() => router.push("/partner-setup")} />
       <View style={styles.galleryGap}>

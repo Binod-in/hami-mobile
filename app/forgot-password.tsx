@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } fr
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
-import { FieldLabel, FormError, HamiInput, IconButton, PrimaryButton, TextButton } from "@/components/hami-primitives";
+import { FieldLabel, FormError, HamiInput, IconButton, PrimaryButton, SecureInput, TextButton } from "@/components/hami-primitives";
 import { useAccount } from "@/lib/account-context";
 import { useColors } from "@/hooks/use-colors";
 import { spacing } from "@/lib/design-tokens";
@@ -92,10 +92,9 @@ export default function ForgotPasswordScreen() {
                 style={styles.codeInput}
               />
               <FieldLabel>New password</FieldLabel>
-              <HamiInput
+              <SecureInput
                 value={newPassword}
                 onChangeText={(value) => { setNewPassword(value); setError(""); }}
-                secureTextEntry
                 placeholder="10+ characters"
                 returnKeyType="send"
                 onSubmitEditing={confirm}

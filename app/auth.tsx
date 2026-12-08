@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
-import { FormError, HamiInput, IconButton, PrimaryButton, TextButton } from "@/components/hami-primitives";
+import { FormError, HamiInput, IconButton, PrimaryButton, SecureInput, TextButton } from "@/components/hami-primitives";
 import { useAccount } from "@/lib/account-context";
 import { useColors } from "@/hooks/use-colors";
 import { radius, shadows, spacing, tap } from "@/lib/design-tokens";
@@ -103,10 +103,9 @@ export default function AuthScreen() {
           {mode === "register" ? <HamiInput value={name} onChangeText={setName} placeholder="Your name (optional)" /> : null}
           <HamiInput value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="Email address" />
           <View>
-            <HamiInput
+            <SecureInput
               value={password}
               onChangeText={setPassword}
-              secureTextEntry
               placeholder={mode === "register" ? "Create a password (10+ characters)" : "Password"}
               onSubmitEditing={submit}
               returnKeyType="done"

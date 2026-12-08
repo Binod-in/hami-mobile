@@ -268,6 +268,31 @@ export function HamiInput({ style, placeholderTextColor, ...rest }: TextInputPro
   );
 }
 
+/** Password field with a show/hide eye toggle. Forwards all TextInput props. */
+export function SecureInput({ style, ...rest }: TextInputProps) {
+  const colors = useColors();
+  const [visible, setVisible] = useState(false);
+  return (
+    <View style={styles.secureWrap}>
+      <HamiInput
+        style={[styles.secureInput, style]}
+        {...rest}
+        secureTextEntry={!visible}
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={visible ? "Hide password" : "Show password"}
+        onPress={() => setVisible((value) => !value)}
+        style={({ pressed }) => [styles.secureToggle, pressed && styles.pressed]}
+      >
+        <IconSymbol name={visible ? "eye.slash" : "eye"} size={20} color={colors.muted} />
+      </Pressable>
+    </View>
+  );
+}
+
 /** Multi-line text area. Forwards all TextInput props. */
 export function HamiTextArea({ style, placeholderTextColor, ...rest }: TextInputProps) {
   const colors = useColors();
@@ -417,6 +442,9 @@ export const styles = StyleSheet.create({
     lineHeight: 20,
     marginBottom: 10,
   },
+  secureWrap: { position: "relative", justifyContent: "center" },
+  secureInput: { paddingRight: 52 },
+  secureToggle: { position: "absolute", right: 4, top: 4, width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   textArea: {
     minHeight: 110,
     borderWidth: 1,

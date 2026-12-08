@@ -1,24 +1,36 @@
 import { useState } from "react";
 import { useRouter } from "expo-router";
-import { Alert, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
+import { showAlert } from "@/lib/alert";
 
 import { ScreenContainer } from "@/components/screen-container";
-import { ActionRow, Avatar, BottomSheet, HamiInput, HamiTextArea, IconButton, Pill, PrimaryButton, ScreenTitle, SectionHeading, SheetHeader, Surface, TextButton } from "@/components/hami-primitives";
+import { ActionRow, Avatar, BottomSheet, HamiInput, HamiTextArea, IconButton, Pill, PrimaryButton, ScreenTitle, SecureInput, SectionHeading, SheetHeader, Surface, TextButton } from "@/components/hami-primitives";
 import { giftOptions, useHami, getDaysUntilNextDate, type Gift } from "@/lib/hami-context";
 import { daysUntilAnniversary, initialsFor } from "@/lib/utils";
 import { useColors } from "@/hooks/use-colors";
 import { useAccount } from "@/lib/account-context";
+import { RecoveryView } from "@/components/recovery-view";
+import { trpc } from "@/lib/trpc";
 import { plum, radius, shadows, spacing } from "@/lib/design-tokens";
 
-type Panel = "connect" | "dates" | "letters" | "gifts" | "privacy" | "password" | "delete" | "goals" | null;
+type Panel = "connect" | "dates" | "letters" | "gifts" | "privacy" | "password" | "delete" | "goals" | "recovery" | null;
 
 export default function MoreScreen() {
   const colors = useColors();
   const router = useRouter();
   const { profile, signOut, deleteAccount, changePassword, exportData } = useAccount();
-  const { connectionRequested, requestConnection, letters, sendLetter, lastGift, sendGift, partner } = useHami();
+  const { letters, sendLetter, lastGift, sendGift, partner } = useHami();
+  const connectionsQuery = trpc.connections.list.useQuery(undefined, { refetchOnWindowFocus: false });
+  const invitesQuery = trpc.connections.myInvites.useQuery(undefined, { refetchOnWindowFocus: false });
+  const createInviteMutation = trpc.connections.createInvite.useMutation();
+  const acceptInviteMutation = trpc.connections.acceptInvite.useMutation();
+  const connection = connectionsQuery.data?.[0] ?? null;
+  const pendingInvite = (invitesQuery.data ?? []).find((invite) => invite.status === "pending") ?? null;
   const initials = initialsFor(profile?.displayName, "YOU");
   const [panel, setPanel] = useState<Panel>(null);
+  const [acceptCode, setAcceptCode] = useState("");
+  const [inviteNotice, setInviteNotice] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
   const [letterTitle, setLetterTitle] = useState("");
   const [letterBody, setLetterBody] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -33,12 +45,12 @@ export default function MoreScreen() {
   const handleDeleteAccount = () => setPanel("delete");
   const doDeleteAccount = async () => {
     if (!deletePassword) {
-      Alert.alert("Enter your password", "Confirm account deletion with your current password.");
+      showAlert("Enter your password", "Confirm account deletion with your current password.");
       return;
     }
     const result = await deleteAccount(deletePassword);
     if (!result.ok) {
-      Alert.alert("Could not delete", result.error ?? "Please try again.");
+      showAlert("Could not delete", result.error ?? "Please try again.");
       return;
     }
     setDeletePassword("");
@@ -47,12 +59,12 @@ export default function MoreScreen() {
   };
   const doChangePassword = async () => {
     if (newPassword.length < 10 || newPassword !== confirmPassword) {
-      Alert.alert("Check your passwords", "Use at least 10 characters and make both entries match.");
+      showAlert("Check your passwords", "Use at least 10 characters and make both entries match.");
       return;
     }
     const result = await changePassword(currentPassword, newPassword);
     if (!result.ok) {
-      Alert.alert("Could not change password", result.error ?? "Please try again.");
+      showAlert("Could not change password", result.error ?? "Please try again.");
       return;
     }
     setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); setPanel(null);
@@ -62,7 +74,7 @@ export default function MoreScreen() {
       const data = await exportData();
       await Share.share({ message: JSON.stringify(data) });
     } catch {
-      Alert.alert("Export failed", "Please check your connection and try again.");
+      showAlert("Export failed", "Please check your connection and try again.");
     }
   };
   const createLetter = () => {
@@ -70,8 +82,47 @@ export default function MoreScreen() {
     sendLetter(letterTitle.trim(), letterBody.trim(), "Open anytime", false);
     setLetterTitle(""); setLetterBody(""); setPanel(null);
   };
-  const sheetEyebrow = panel === "connect" ? "PRIVATE CONNECTION" : panel === "dates" ? "YOUR SHARED CALENDAR" : panel === "letters" ? "WRITE FOR LATER" : panel === "gifts" ? "SEND A LITTLE LOVE" : panel === "privacy" || panel === "password" || panel === "delete" ? "YOUR ACCOUNT" : "KEEP GROWING TOGETHER";
-  const sheetTitle = panel === "connect" ? "Connect" : panel === "dates" ? "Important dates" : panel === "letters" ? "A new letter" : panel === "gifts" ? "Virtual gifts" : panel === "privacy" ? "Profile & privacy" : panel === "password" ? "Change password" : panel === "delete" ? "Delete account" : "Together, on purpose";
+  const inviteErrorText = (error: unknown, fallback: string): string => {
+    const message = (error as { message?: string })?.message;
+    return typeof message === "string" && message.length > 0 ? message : fallback;
+  };
+  const refreshConnection = () => {
+    void connectionsQuery.refetch();
+    void invitesQuery.refetch();
+  };
+  const createInviteCode = async () => {
+    setInviteBusy(true);
+    try {
+      await createInviteMutation.mutateAsync();
+      setInviteNotice("Your invite is ready to share. It expires in 7 days.");
+      refreshConnection();
+    } catch (error) {
+      setInviteNotice(inviteErrorText(error, "Could not create an invite. Please try again."));
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+  const acceptInviteCode = async () => {
+    if (!acceptCode.trim()) {
+      setInviteNotice("Enter the invite code your person shared with you.");
+      return;
+    }
+    setInviteBusy(true);
+    try {
+      await acceptInviteMutation.mutateAsync({ code: acceptCode.trim() });
+      setAcceptCode("");
+      setInviteNotice("");
+      refreshConnection();
+      closePanel();
+      router.push("/partner-setup");
+    } catch (error) {
+      setInviteNotice(inviteErrorText(error, "That invite code is not valid."));
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+  const sheetEyebrow = panel === "connect" ? "PRIVATE CONNECTION" : panel === "dates" ? "YOUR SHARED CALENDAR" : panel === "letters" ? "WRITE FOR LATER" : panel === "gifts" ? "SEND A LITTLE LOVE" : panel === "privacy" || panel === "password" || panel === "delete" || panel === "recovery" ? "YOUR ACCOUNT" : "KEEP GROWING TOGETHER";
+  const sheetTitle = panel === "connect" ? "Connect" : panel === "dates" ? "Important dates" : panel === "letters" ? "A new letter" : panel === "gifts" ? "Virtual gifts" : panel === "privacy" ? "Profile & privacy" : panel === "password" ? "Change password" : panel === "recovery" ? "Recovery phrase" : panel === "delete" ? "Delete account" : "Together, on purpose";
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}>
@@ -84,7 +135,7 @@ export default function MoreScreen() {
               <Text style={styles.profileName}>{profile?.displayName || "Your shared home"}</Text>
               <Text style={styles.profileHandle}>Your shared home · Private</Text>
             </View>
-            <Pill label={connectionRequested ? "PENDING" : "PRIVATE"} color="#4A9276" />
+            <Pill label={connection ? "CONNECTED" : "PRIVATE"} color={connection ? "#4A9276" : "#775060"} />
           </View>
           <Text style={styles.profileQuote}>“Far apart. Still together.”</Text>
         </View>
@@ -93,8 +144,8 @@ export default function MoreScreen() {
           <SectionHeading title="Stay connected" />
           <ActionRow icon="♥" title={partner ? "Partner profile" : "Add your person"} detail={partner ? `${partner.name} · ${partner.relationshipType}` : "Add their name, photo, details, and start date"} onPress={() => router.push("/partner-setup")} />
           <ActionRow icon="↗" title="Invite your person" detail="Create a private link for their own account" onPress={() => router.push("/invite")} />
-          <ActionRow icon="▧" title="Shared gallery" detail={partner ? "Add and view photos together" : "Available after connection"} onPress={() => router.push("/gallery")} />
-          <ActionRow icon="⌁" title="Connect with someone" detail={connectionRequested ? "Request sent · waiting for them" : "Share your KURA code or invite link"} onPress={() => setPanel("connect")} />
+          <ActionRow icon="▧" title="Shared gallery" detail={connection ? "Add and view photos together" : "Available after connection"} onPress={() => router.push("/gallery")} />
+          <ActionRow icon="⌁" title="Connect with someone" detail={connection ? `Connected${connection.peer?.displayName ? ` with ${connection.peer.displayName}` : ""}` : "Share your invite code or enter theirs"} onPress={() => setPanel("connect")} />
           <ActionRow icon="♡" title="Important dates" detail={partner ? `${daysUntilAnniversary(partner.relationshipStartDate)} days until your anniversary` : "Add a story start date to see your countdown"} onPress={() => setPanel("dates")} />
           <ActionRow icon="✉" title="Letters" detail={`${letters.length} private notes · write for later`} onPress={() => setPanel("letters")} />
           <ActionRow icon="✦" title="Virtual gifts" detail={lastGift ? `Last sent: ${lastGift.name}` : "Send a free little surprise"} onPress={() => setPanel("gifts")} />
@@ -109,7 +160,7 @@ export default function MoreScreen() {
         <View style={styles.section}>
           <SectionHeading title="Your space" />
           <ActionRow icon="◎" title="Profile & privacy" detail="Visibility, location, and notifications" onPress={() => setPanel("privacy")} />
-          {partner ? <ActionRow icon="⚙" title="Connection settings" detail="Edit or remove your shared space" onPress={() => router.push("/connection-settings")} /> : null}
+          {partner || connection ? <ActionRow icon="⚙" title="Connection settings" detail="Edit or remove your shared space" onPress={() => router.push("/connection-settings")} /> : null}
           <ActionRow icon="♥" title="Replay welcome" detail="Remember what HAMI is for" onPress={() => router.push("/onboarding")} />
         </View>
         <Text style={[styles.version, { color: colors.muted }]}>HAMI · A private digital home for people you love</Text>
@@ -121,13 +172,25 @@ export default function MoreScreen() {
 
           {panel === "connect" ? (
             <View>
-              <View style={[styles.codeCard, { backgroundColor: colors.soft }]}>
-                <Text style={[styles.codeLabel, { color: colors.foreground }]}>YOUR KURA CODE</Text>
-                <Text style={[styles.code, { color: colors.foreground }]}>KURA–7X92AB</Text>
-                <Text style={[styles.codeHint, { color: colors.foreground }]}>Share this only with someone you trust.</Text>
-              </View>
-              <HamiInput placeholder="Enter someone’s KURA code" />
-              <PrimaryButton label={connectionRequested ? "Request sent" : "Send connection request"} icon={connectionRequested ? "checkmark" : "paperplane.fill"} onPress={requestConnection} />
+              {connection ? (
+                <View>
+                  <Text style={[styles.helper, { color: colors.muted }]}>You&apos;re connected{connection.peer?.displayName ? ` with ${connection.peer.displayName}` : ""}. Manage or remove the connection any time.</Text>
+                  <PrimaryButton label="Connection settings" icon="checkmark" onPress={() => { closePanel(); router.push("/connection-settings"); }} />
+                </View>
+              ) : (
+                <View>
+                  <View style={[styles.codeCard, { backgroundColor: colors.soft }]}>
+                    <Text style={[styles.codeLabel, { color: colors.foreground }]}>YOUR INVITE CODE</Text>
+                    <Text style={[styles.code, { color: colors.foreground }]}>{pendingInvite?.code ?? "------"}</Text>
+                    <Text style={[styles.codeHint, { color: colors.foreground }]}>Share this only with someone you trust. Expires in 7 days.</Text>
+                  </View>
+                  {!pendingInvite ? <PrimaryButton label={inviteBusy ? "Creating…" : "Create invite code"} icon="link" onPress={createInviteCode} /> : null}
+                  <Text style={[styles.orDivider, { color: colors.muted }]}>OR ENTER THEIR CODE</Text>
+                  <HamiInput value={acceptCode} onChangeText={setAcceptCode} autoCapitalize="characters" placeholder="HAMI-ABC123" />
+                  {inviteNotice ? <Text style={[styles.helper, { color: colors.primary }]}>{inviteNotice}</Text> : null}
+                  <PrimaryButton label={inviteBusy ? "Accepting…" : "Accept invite"} icon="checkmark" onPress={acceptInviteCode} />
+                </View>
+              )}
             </View>
           ) : null}
           {panel === "dates" ? (
@@ -188,16 +251,17 @@ export default function MoreScreen() {
           {panel === "password" ? (
             <View>
               <Text style={[styles.helper, { color: colors.muted }]}>Choose a new password for your HAMI account. Your password is never shown in your profile.</Text>
-              <HamiInput value={currentPassword} onChangeText={setCurrentPassword} secureTextEntry placeholder="Current password" />
-              <HamiInput value={newPassword} onChangeText={setNewPassword} secureTextEntry placeholder="New password (10+ characters)" />
-              <HamiInput value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry placeholder="Confirm new password" />
+              <SecureInput value={currentPassword} onChangeText={setCurrentPassword} placeholder="Current password" />
+              <SecureInput value={newPassword} onChangeText={setNewPassword} placeholder="New password (10+ characters)" />
+              <SecureInput value={confirmPassword} onChangeText={setConfirmPassword} placeholder="Confirm new password" />
               <PrimaryButton label="Save new password" icon="lock.fill" onPress={doChangePassword} />
             </View>
           ) : null}
+          {panel === "recovery" ? <RecoveryView /> : null}
           {panel === "delete" ? (
             <View>
               <Text style={[styles.helper, { color: colors.muted }]}>This permanently deletes your account, profile, messages, memories, and photos. This cannot be undone.</Text>
-              <HamiInput value={deletePassword} onChangeText={setDeletePassword} secureTextEntry placeholder="Confirm with your password" />
+              <SecureInput value={deletePassword} onChangeText={setDeletePassword} placeholder="Confirm with your password" />
               <PrimaryButton label="Delete forever" icon="trash.fill" variant="destructive" onPress={doDeleteAccount} />
             </View>
           ) : null}
@@ -217,6 +281,7 @@ export default function MoreScreen() {
               </Surface>
               <ActionRow icon="◎" title="Edit profile" detail="Name, username, and connection type" onPress={() => { closePanel(); router.push("/profile-settings"); }} />
               <ActionRow icon="⚙" title="Change password" detail="Keep your account secure" onPress={() => setPanel("password")} />
+              <ActionRow icon="◈" title="View recovery phrase" detail="Requires your password or biometrics" onPress={() => setPanel("recovery")} />
               <ActionRow icon="↗" title="Export my data" detail="Download everything HAMI stores about you" onPress={doExport} />
               <View style={styles.logoutGap}>
                 <PrimaryButton label="Log out" icon="rectangle.portrait.and.arrow.right" onPress={handleSignOut} />
@@ -247,6 +312,7 @@ const styles = StyleSheet.create({
   code: { fontSize: 25, lineHeight: 30, letterSpacing: 2.5, fontWeight: "800", marginTop: 9 },
   codeHint: { fontSize: 12, lineHeight: 16, marginTop: spacing.sm },
   helper: { fontSize: 13, lineHeight: 19, marginBottom: spacing.lg },
+  orDivider: { textAlign: "center", fontSize: 11, lineHeight: 15, fontWeight: "800", letterSpacing: 1, marginVertical: spacing.lg },
   dateCard: { flexDirection: "row", alignItems: "center", padding: 14, marginBottom: 10 },
   dateIcon: { width: 42, height: 42, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   dateEmoji: { fontSize: 20 },

@@ -1,9 +1,11 @@
 import { useMemo } from "react";
 import { Alert } from "react-native";
+import { showAlert } from "@/lib/alert";
 
 import { moodOptions, type Mood } from "@/lib/hami-context";
 import { decryptText, encryptText, HamiCryptoError, isUnlocked } from "@/lib/hami-crypto";
 import { useAccount } from "@/lib/account-context";
+import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { trpc } from "@/lib/trpc";
 
 export type SharedUpdate = {
@@ -42,6 +44,10 @@ export function useSharedUpdates() {
       void utils.ritual.streak.invalidate();
     },
   });
+  useRefreshOnFocus(() => {
+    void listQuery.refetch();
+    void connectionsQuery.refetch();
+  });
 
   const updates = useMemo<SharedUpdate[]>(() => {
     const items = listQuery.data?.items ?? [];
@@ -77,7 +83,7 @@ export function useSharedUpdates() {
 
   const createUpdate = async (title: string, detail: string, mood: Mood): Promise<void> => {
     if (!cryptoReady) {
-      Alert.alert("Keys locked", "Unlock with your recovery phrase before sharing a moment.");
+      showAlert("Keys locked", "Unlock with your recovery phrase before sharing a moment.");
       throw new Error("e2ee locked");
     }
     const scopeConn = canShare && connection ? connection.id : null;
@@ -90,7 +96,7 @@ export function useSharedUpdates() {
         connectionId: scopeConn,
       });
     } catch {
-      Alert.alert("Moment not saved", "Please check your connection and try again.");
+      showAlert("Moment not saved", "Please check your connection and try again.");
       throw new Error("update save failed");
     }
   };

@@ -4,6 +4,7 @@ import { FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native
 import { ScreenContainer } from "@/components/screen-container";
 import { Avatar, BottomSheet, EmptyState, FieldLabel, HamiInput, HamiTextArea, IconButton, LoadingState, MoodOption, PrimaryButton, ScreenTitle, SectionHeading, SheetHeader, Surface } from "@/components/hami-primitives";
 import { useRouter } from "expo-router";
+import { SurpriseCards } from "@/components/couple-date-cards";
 import { moodOptions } from "@/lib/hami-context";
 import { useLocale } from "@/hooks/use-locale";
 import { useMomentComposer } from "@/hooks/use-moment-composer";
@@ -127,6 +128,7 @@ export default function TodayScreen() {
             </View>
             <Text style={[styles.statusEmoji, { color: colors.primary }]}>♥</Text>
           </View>
+          <SurpriseCards />
           <RitualTodaySection />
           <View style={styles.sectionTop}>
             <SectionHeading title="Your moments" action="How it works" onAction={() => {}} />

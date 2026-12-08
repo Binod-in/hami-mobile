@@ -3,7 +3,7 @@
 // only ever reach members. Delivery runs over Redis when REDIS_URL is set
 // (multi-instance safe) and in-process otherwise (single instance).
 
-import { getBroker, type ReadEvent } from "./realtime-broker";
+import { getBroker, type ReactionEvent, type ReadEvent } from "./realtime-broker";
 
 export function publishMessage(conversationId: string, message: unknown): void {
   getBroker().publishMessage(conversationId, message);
@@ -13,12 +13,20 @@ export function publishRead(conversationId: string, event: ReadEvent): void {
   getBroker().publishRead(conversationId, event);
 }
 
+export function publishReaction(conversationId: string, event: ReactionEvent): void {
+  getBroker().publishReaction(conversationId, event);
+}
+
 export function subscribeMessages(conversationId: string, listener: (message: unknown) => void): () => void {
   return getBroker().subscribeMessages(conversationId, listener);
 }
 
 export function subscribeReads(conversationId: string, listener: (event: ReadEvent) => void): () => void {
   return getBroker().subscribeReads(conversationId, listener);
+}
+
+export function subscribeReactions(conversationId: string, listener: (event: ReactionEvent) => void): () => void {
+  return getBroker().subscribeReactions(conversationId, listener);
 }
 
 /**

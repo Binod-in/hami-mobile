@@ -49,7 +49,6 @@ export type PartnerProfile = {
   relationshipStartDate: string;
 };
 
-export type GalleryPhoto = { id: string; uri: string; caption: string; uploadedBy: "you" | "partner"; createdAt: string };
 export type ConnectionStatus = "solo" | "pending" | "connected";
 
 export const moodOptions: Mood[] = [
@@ -85,7 +84,6 @@ type HamiContextValue = {
   partner: PartnerProfile | null;
   connectionStatus: ConnectionStatus;
   inviteCode: string | null;
-  gallery: GalleryPhoto[];
   addMessage: (text: string) => void;
   addMemory: (memory: Omit<Memory, "id">) => void;
   sendLetter: (title: string, body: string, deliveryLabel: string, locked: boolean) => void;
@@ -95,7 +93,6 @@ type HamiContextValue = {
   createInvite: () => string;
   acceptInvite: (code: string) => boolean;
   removeConnection: () => void;
-  addGalleryPhoto: (photo: Omit<GalleryPhoto, "id" | "createdAt">) => void;
 };
 
 const HamiContext = createContext<HamiContextValue | null>(null);
@@ -109,13 +106,12 @@ export function HamiProvider({ children }: { children: ReactNode }) {
   const [partner, setPartner] = useState<PartnerProfile | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("solo");
   const [inviteCode, setInviteCode] = useState<string | null>(null);
-  const [gallery, setGallery] = useState<GalleryPhoto[]>([]);
 
   useEffect(() => {
     void AsyncStorage.getItem("hami-local-state-v2").then((raw) => {
       if (!raw) return;
       try {
-        const saved = JSON.parse(raw) as Partial<Pick<HamiContextValue, "messages" | "memories" | "letters" | "lastGift" | "connectionRequested" | "partner" | "connectionStatus" | "inviteCode" | "gallery">>;
+        const saved = JSON.parse(raw) as Partial<Pick<HamiContextValue, "messages" | "memories" | "letters" | "lastGift" | "connectionRequested" | "partner" | "connectionStatus" | "inviteCode">>;
         if (saved.messages) setMessages(saved.messages);
         if (saved.memories) setMemories(saved.memories);
         if (saved.letters) setLetters(saved.letters);
@@ -124,7 +120,6 @@ export function HamiProvider({ children }: { children: ReactNode }) {
         if (saved.partner) setPartner(saved.partner);
         if (saved.connectionStatus) setConnectionStatus(saved.connectionStatus);
         if (saved.inviteCode) setInviteCode(saved.inviteCode);
-        if (saved.gallery) setGallery(saved.gallery);
       } catch {
         // Ignore stale local demo state and continue with the safe seed.
       }
@@ -134,9 +129,9 @@ export function HamiProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void AsyncStorage.setItem(
       "hami-local-state-v2",
-      JSON.stringify({ messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery }),
+      JSON.stringify({ messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode }),
     );
-  }, [messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery]);
+  }, [messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode]);
 
   const value = useMemo<HamiContextValue>(() => ({
     messages,
@@ -147,7 +142,6 @@ export function HamiProvider({ children }: { children: ReactNode }) {
     partner,
     connectionStatus,
     inviteCode,
-    gallery,
     addMessage: (text) => {
       const cleanText = text.trim();
       if (!cleanText) return;
@@ -160,9 +154,8 @@ export function HamiProvider({ children }: { children: ReactNode }) {
     savePartner: (partnerData) => { setPartner({ ...partnerData, id: `partner-${Date.now()}` }); setConnectionStatus("connected"); },
     createInvite: () => { const code = `HAMI-${Math.random().toString(36).slice(2, 8).toUpperCase()}`; setInviteCode(code); setConnectionStatus("pending"); return code; },
     acceptInvite: (code) => { const accepted = Boolean(inviteCode && code.trim().toUpperCase() === inviteCode); if (accepted) setConnectionStatus("connected"); return accepted; },
-    removeConnection: () => { setPartner(null); setConnectionStatus("solo"); setInviteCode(null); setGallery([]); },
-    addGalleryPhoto: (photo) => setGallery((current) => [{ ...photo, id: `photo-${Date.now()}`, createdAt: new Date().toISOString() }, ...current]),
-  }), [messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery]);
+    removeConnection: () => { setPartner(null); setConnectionStatus("solo"); setInviteCode(null); },
+  }), [messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode]);
 
   return <HamiContext.Provider value={value}>{children}</HamiContext.Provider>;
 }

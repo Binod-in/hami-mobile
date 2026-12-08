@@ -20,7 +20,7 @@ export type AccountProfile = {
   avatarUrl?: string;
 };
 
-export type E2eeStatus = "unknown" | "needs-setup" | "locked" | "ready";
+export type E2eeStatus = "unknown" | "needs-setup" | "locked" | "skipped" | "ready";
 
 type HamiProfileRow = {
   username: string;
@@ -46,7 +46,7 @@ type AccountContextValue = {
   register: (email: string, password: string, name?: string) => Promise<{ ok: boolean; error?: string }>;
   signIn: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
-  updateProfile: (updates: Partial<AccountProfile> & { city?: string; timezone?: string; connectionMode?: HamiProfileRow["connectionMode"] }) => Promise<void>;
+  updateProfile: (updates: Partial<AccountProfile> & { city?: string; timezone?: string; connectionMode?: HamiProfileRow["connectionMode"]; dateOfBirthPersonal?: string | null; dateOfBirthConnection?: string | null }) => Promise<void>;
   verifyEmail: (code: string) => Promise<{ ok: boolean; error?: string }>;
   resendVerification: () => Promise<{ ok: boolean; error?: string; sent?: boolean }>;
   requestPasswordReset: (email: string) => Promise<void>;
@@ -230,10 +230,12 @@ export function AccountProvider({ children }: { children: ReactNode }) {
           username: updates.username ?? current?.username ?? `user${Date.now().toString(36)}`,
           displayName: updates.displayName ?? current?.displayName ?? user?.name ?? "You",
           connectionMode: updates.connectionMode ?? current?.connectionMode ?? "Partner",
-          avatarUrl: updates.avatarUrl ?? current?.avatarUrl ?? null,
+          avatarUrl: updates.avatarUrl || current?.avatarUrl || null,
           bio: updates.bio ?? current?.bio ?? null,
           city: updates.city ?? (current as { city?: string | null } | null)?.city ?? null,
           timezone: updates.timezone ?? (current as { timezone?: string | null } | null)?.timezone ?? null,
+          dateOfBirthPersonal: updates.dateOfBirthPersonal !== undefined ? updates.dateOfBirthPersonal : ((current as { dobPersonal?: string | null } | null)?.dobPersonal ?? null),
+          dateOfBirthConnection: updates.dateOfBirthConnection !== undefined ? updates.dateOfBirthConnection : ((current as { dobConnection?: string | null } | null)?.dobConnection ?? null),
         });
         setHamiProfile(saved as HamiProfileRow);
       },
@@ -294,7 +296,10 @@ export function AccountProvider({ children }: { children: ReactNode }) {
           return { ok: false, error: "That recovery phrase is not valid." };
         }
       },
-      skipUnlock: () => setE2eeStatus("locked"),
+      // "skipped" lets the router past the restore-keys gate (index only
+      // redirects "needs-setup"/"locked"); every cryptoReady check already
+      // treats non-"ready" as locked, so encrypted content stays gated.
+      skipUnlock: () => setE2eeStatus("skipped"),
       deleteAccount: async (password) => {
         try {
           await utils.client.account.deleteAccount.mutate({ password });

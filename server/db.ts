@@ -141,6 +141,8 @@ export async function upsertProfile(profile: InsertProfile) {
       bio: profile.bio ?? null,
       city: profile.city ?? null,
       timezone: profile.timezone ?? null,
+      dobPersonal: profile.dobPersonal ?? null,
+      dobConnection: profile.dobConnection ?? null,
     },
   });
   return getProfile(profile.userId);
@@ -226,14 +228,14 @@ export async function listMessages(
   return rows.reverse().map((row) => ({ ...row.message, attachment: row.attachment }));
 }
 
-export async function createTextMessage(userId: string, body: string, conversationId?: string) {
+export async function createTextMessage(userId: string, body: string, conversationId?: string, kind: "text" | "event" = "text") {
   const db = await requireDb();
   const targetId = conversationId ?? await getOrCreatePersonalConversation(userId);
   if (conversationId && !(await isConversationMember(userId, conversationId))) {
     throw ForbiddenError("Not a member of this conversation");
   }
   const [created] = await db.insert(messages)
-    .values({ conversationId: targetId, senderId: userId, body, kind: "text" })
+    .values({ conversationId: targetId, senderId: userId, body, kind })
     .returning();
   return { ...created, attachment: null };
 }
@@ -241,7 +243,7 @@ export async function createTextMessage(userId: string, body: string, conversati
 export async function createImageMessage(
   userId: string,
   body: string | null,
-  attachment: { storageKey: string; mimeType: string; byteSize: number; wrappedDek: string; width?: number; height?: number },
+  attachment: { storageKey: string; mimeType: string; byteSize: number; wrappedDek: string; width?: number; height?: number; durationMs?: number },
   conversationId?: string,
 ) {
   const db = await requireDb();
@@ -249,8 +251,9 @@ export async function createImageMessage(
   if (conversationId && !(await isConversationMember(userId, conversationId))) {
     throw ForbiddenError("Not a member of this conversation");
   }
+  const kind = attachment.mimeType.startsWith("video/") ? "video" as const : attachment.mimeType.startsWith("audio/") ? "voice" as const : "image" as const;
   const [created] = await db.insert(messages)
-    .values({ conversationId: targetId, senderId: userId, body, kind: "image" })
+    .values({ conversationId: targetId, senderId: userId, body, kind })
     .returning();
   const [stored] = await db.insert(messageAttachments).values({ messageId: created.id, ...attachment }).returning();
   return { ...created, attachment: stored };
