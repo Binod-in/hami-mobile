@@ -18,6 +18,7 @@ const MAPPING = {
   "paperplane.fill": "send",
   "chevron.left.forwardslash.chevron.right": "code",
   "chevron.right": "chevron-right",
+  "chevron.left": "chevron-left",
   "heart.fill": "favorite",
   "calendar": "event",
   "message.fill": "chat-bubble",
@@ -35,6 +36,10 @@ const MAPPING = {
   "xmark": "close",
   "qrcode": "qr-code-2",
   "location.fill": "location-on",
+  "trash.fill": "delete",
+  "pencil": "edit",
+  "link": "link",
+  "rectangle.portrait.and.arrow.right": "logout",
 } as IconMapping;
 
 /**

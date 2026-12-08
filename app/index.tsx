@@ -1,6 +1,7 @@
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Redirect } from "expo-router";
 
+import { LoadingState } from "@/components/hami-primitives";
 import { useAccount } from "@/lib/account-context";
 import { useColors } from "@/hooks/use-colors";
 
@@ -9,7 +10,7 @@ export default function EntryScreen() {
   const account = useAccount();
 
   if (!account.isReady) {
-    return <View style={[styles.loading, { backgroundColor: colors.background }]}><ActivityIndicator color={colors.primary} /></View>;
+    return <View style={[styles.loading, { backgroundColor: colors.background }]}><LoadingState label="Opening your private home…" /></View>;
   }
 
   if (!account.isSignedIn) return <Redirect href="/auth" />;
