@@ -205,15 +205,15 @@ export default function MoreScreen() {
             <View>
               <Surface style={styles.settingRow}>
                 <View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Profile visible to connections</Text><Text style={[styles.settingText, { color: colors.muted }]}>Only accepted connections can see it.</Text></View>
-                <Switch value={true} onValueChange={() => {}} trackColor={{ false: colors.border, true: colors.primary }} />
+                <Switch value={true} onValueChange={() => {}} trackColor={{ false: colors.border, true: colors.primary }} thumbColor="#FFFFFF" />
               </Surface>
               <Surface style={styles.settingRow}>
                 <View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Location sharing</Text><Text style={[styles.settingText, { color: colors.muted }]}>Off by default. No one is tracking you.</Text></View>
-                <Switch value={false} onValueChange={() => {}} trackColor={{ false: colors.border, true: colors.primary }} />
+                <Switch value={false} onValueChange={() => {}} trackColor={{ false: colors.border, true: colors.primary }} thumbColor="#FFFFFF" />
               </Surface>
               <Surface style={styles.settingRow}>
                 <View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: colors.foreground }]}>Notifications</Text><Text style={[styles.settingText, { color: colors.muted }]}>Messages, dates, and letters.</Text></View>
-                <Switch value={notifications} onValueChange={setNotifications} trackColor={{ false: colors.border, true: colors.primary }} />
+                <Switch value={notifications} onValueChange={setNotifications} trackColor={{ false: colors.border, true: colors.primary }} thumbColor="#FFFFFF" />
               </Surface>
               <ActionRow icon="◎" title="Edit profile" detail="Name, username, and connection type" onPress={() => { closePanel(); router.push("/profile-settings"); }} />
               <ActionRow icon="⚙" title="Change password" detail="Keep your account secure" onPress={() => setPanel("password")} />

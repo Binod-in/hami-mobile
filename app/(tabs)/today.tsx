@@ -68,7 +68,7 @@ export default function TodayScreen() {
         </>}
         renderItem={({ item, index }) => <TimelineItem item={item} isLast={index === updates.length - 1} />}
         ListEmptyComponent={<EmptyState glyph="☺" title="No moments yet" body="Small moments are worth keeping. Share one whenever it feels right." />}
-        ListFooterComponent={<Surface style={styles.footerNote}><Text style={[styles.footerTitle, { color: colors.foreground }]}>A gentle reminder</Text><Text style={[styles.footerText, { color: colors.muted }]}>Small moments are worth keeping. Share one whenever it feels right.</Text></Surface>}
+        ListFooterComponent={updates.length > 0 ? <Surface style={styles.footerNote}><Text style={[styles.footerTitle, { color: colors.foreground }]}>A gentle reminder</Text><Text style={[styles.footerText, { color: colors.muted }]}>Small moments are worth keeping. Share one whenever it feels right.</Text></Surface> : <View style={styles.emptySpacer} />}
       />
 
       <Modal visible={composerOpen} animationType="slide" transparent onRequestClose={() => setComposerOpen(false)}>
@@ -111,6 +111,7 @@ const styles = StyleSheet.create({
   itemDetail: { fontSize: 13, lineHeight: 19, marginTop: 5 },
   visibility: { fontSize: 11, lineHeight: 15, marginTop: 13 },
   footerNote: { padding: spacing.lg, marginTop: 10 },
+  emptySpacer: { height: spacing.lg },
   footerTitle: { fontSize: 14, lineHeight: 19, fontWeight: "800" },
   footerText: { fontSize: 13, lineHeight: 19, marginTop: spacing.xs },
   pressed: { opacity: 0.7, transform: [{ scale: 0.98 }] },

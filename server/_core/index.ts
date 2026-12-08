@@ -115,7 +115,7 @@ async function startServer() {
         // Already gone.
       }
     }, WS_MAX_CONNECTION_MS);
-    expiry.unref?.();
+    (expiry as unknown as { unref?: () => void }).unref?.();
     socket.on("close", () => clearTimeout(expiry));
   });
   applyWSSHandler({

@@ -180,7 +180,7 @@ export function HamiProvider({ children }: { children: ReactNode }) {
     acceptInvite: (code) => { const accepted = Boolean(inviteCode && code.trim().toUpperCase() === inviteCode); if (accepted) setConnectionStatus("connected"); return accepted; },
     removeConnection: () => { setPartner(null); setConnectionStatus("solo"); setInviteCode(null); setGallery([]); },
     addGalleryPhoto: (photo) => setGallery((current) => [{ ...photo, id: `photo-${Date.now()}`, createdAt: new Date().toISOString() }, ...current]),
-  }), [updates, messages, memories, letters, lastGift, connectionRequested, partner]);
+  }), [updates, messages, memories, letters, lastGift, connectionRequested, partner, connectionStatus, inviteCode, gallery]);
 
   return <HamiContext.Provider value={value}>{children}</HamiContext.Provider>;
 }

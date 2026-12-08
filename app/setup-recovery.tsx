@@ -22,8 +22,11 @@ export default function SetupRecoveryScreen() {
       (value) => {
         if (!cancelled) setPhrase(value);
       },
-      () => {
-        if (!cancelled) setError("Could not create your encryption keys. Check your connection and try again.");
+      (reason) => {
+        if (!cancelled) {
+          if (__DEV__) console.error("[setup-recovery] key provisioning failed:", reason instanceof Error ? (reason.stack ?? reason.message) : String(reason));
+          setError("Could not create your encryption keys. Check your connection and try again.");
+        }
       },
     );
     return () => {

@@ -1,3 +1,4 @@
+import "@/lib/_core/polyfills";
 import "@/global.css";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack } from "expo-router";
