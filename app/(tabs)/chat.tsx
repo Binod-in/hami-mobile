@@ -8,10 +8,10 @@ import { VoiceBubble } from "@/components/voice-bubble";
 import { VoiceSheet } from "@/components/voice-sheet";
 
 import { ScreenContainer } from "@/components/screen-container";
-import { Avatar, BottomSheet, EmptyState, IconButton, ScreenTitle, SheetHeader } from "@/components/hami-primitives";
+import { Avatar, BottomSheet, EmptyState, IconButton, SheetHeader } from "@/components/hami-primitives";
 import { EmojiPicker, QUICK_REACTIONS } from "@/components/emoji-picker";
 import { useColors } from "@/hooks/use-colors";
-import { plum, radius, tap } from "@/lib/design-tokens";
+import { plum } from "@/lib/design-tokens";
 import { useAccount } from "@/lib/account-context";
 import {
   decryptMedia,
@@ -119,8 +119,6 @@ export default function ChatScreen() {
   const router = useRouter();
   const { userId, profile, e2eeStatus } = useAccount();
   const [draft, setDraft] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const [sendingImage, setSendingImage] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -329,15 +327,10 @@ export default function ChatScreen() {
 
   const allMessages = useMemo(() => [...messages, ...pending], [messages, pending]);
 
-  const filteredMessages = useMemo(
-    () => (query.trim() ? allMessages.filter((message) => (message.text ?? "").toLowerCase().includes(query.toLowerCase())) : allMessages),
-    [allMessages, query],
-  );
-
   const lastReadMessageId = useMemo(() => {
-    const mine = filteredMessages.filter((message) => message.fromMe && message.readByPeer && !message.pending);
+    const mine = allMessages.filter((message) => message.fromMe && message.readByPeer && !message.pending);
     return mine.length > 0 ? mine[mine.length - 1]!.id : null;
-  }, [filteredMessages]);
+  }, [allMessages]);
 
   const seenLabel = useMemo(() => {
     if (!lastReadMessageId || !peerLastReadAt) return null;
@@ -346,6 +339,11 @@ export default function ChatScreen() {
 
   const scrollToNewest = (animated: boolean) => {
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated }));
+  };
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
   };
 
   const partnerName = connection?.peer ? connection.peer.displayName || "Your person" : "Just you";
@@ -490,21 +488,15 @@ export default function ChatScreen() {
     }
   };
 
-  return <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}><KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={8}><View style={styles.headerRow}><ScreenTitle eyebrow="PRIVATE CONVERSATION" title="Chat" subtitle="Just the two of you" /><View style={styles.headerActions}><IconButton name="magnifyingglass" accessibilityLabel="Search messages" onPress={() => setSearchOpen((value) => !value)} /><IconButton name="ellipsis" accessibilityLabel="Chat options" onPress={() => {}} /></View></View><View style={[styles.personBar, { borderColor: colors.border, backgroundColor: colors.surface }]}><Avatar initials={initialsFor(connection?.peer ? connection.peer.displayName || "SP" : profile?.displayName || "YO", "YO")} size={42} online /><View style={styles.personCopy}><Text style={[styles.personName, { color: colors.foreground }]}>{partnerName}</Text><Text style={[styles.personStatus, { color: colors.success }]}>{!cryptoReady ? "Locked on this device" : needsPeerKey ? "Waiting for your partner" : "End-to-end encrypted"}</Text></View><View style={[styles.privatePill, { backgroundColor: colors.soft }]}><Text style={[styles.privateText, { color: colors.foreground }]}>Private</Text></View></View>{!cryptoReady ? <Pressable onPress={() => router.push("/restore-keys")} style={[styles.lockedBanner, { backgroundColor: colors.peach, borderColor: colors.warning }]}><Text style={[styles.lockedText, { color: colors.foreground }]}>Unlock with your recovery phrase to read and send messages.</Text></Pressable> : null}{needsPeerKey && cryptoReady ? <View style={[styles.lockedBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}><Text style={[styles.lockedText, { color: colors.muted }]}>Your partner is still setting up encryption. You can chat once they finish.</Text></View> : null}{searchOpen ? <View style={[styles.searchBar, { backgroundColor: colors.surface, borderColor: colors.border }]}><IconButton name="magnifyingglass" accessibilityLabel="Search" /><TextInput value={query} onChangeText={setQuery} placeholder="Search this conversation" placeholderTextColor={colors.muted} style={[styles.searchInput, { color: colors.foreground }]} autoFocus /></View> : null}<FlatList ref={listRef} data={filteredMessages} keyExtractor={(item) => item.id} renderItem={({ item }) => <MessageRow message={item} seenLabel={item.id === lastReadMessageId ? seenLabel : null} connId={connId} peerKey={connPeer} peerInitials={initialsFor(connection?.peer?.displayName, "SP")} onLongPress={() => setReactionTarget(item)} />} contentContainerStyle={styles.messageList} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" onScroll={({ nativeEvent }) => { const distance = nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height - nativeEvent.contentOffset.y; stickToBottom.current = distance < 120; }} scrollEventThrottle={200} onContentSizeChange={() => { if (firstLayout.current) { firstLayout.current = false; scrollToNewest(false); } else if (stickToBottom.current && !query.trim()) scrollToNewest(true); }} ListHeaderComponent={<View style={styles.dateDivider}><View style={[styles.divider, { backgroundColor: colors.border }]} /><Text style={[styles.dateLabel, { color: colors.muted }]}>TODAY</Text><View style={[styles.divider, { backgroundColor: colors.border }]} /></View>} ListEmptyComponent={<EmptyState glyph="✉" title="No messages yet" body="Send a note or share a photo or video to start your private conversation." />} /><View style={styles.composerRow}><IconButton name="plus" accessibilityLabel="Share a photo or video" onPress={pickImage} /><IconButton name="face.smiling" accessibilityLabel="Add emoji" onPress={() => setEmojiOpen(true)} /><TextInput value={draft} onChangeText={setDraft} placeholder={sendingImage ? "Sending media…" : "Write something..."} placeholderTextColor={colors.muted} style={[styles.composerInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.foreground }]} onSubmitEditing={send} returnKeyType="send" submitBehavior="submit" blurOnSubmit={false} multiline editable={!sendingImage && canSend} />{draft.trim() ? <Pressable onPress={send} accessibilityRole="button" accessibilityLabel="Send message" style={({ pressed }) => [styles.sendButton, { backgroundColor: !sendMutation.isPending && canSend ? colors.primary : colors.border }, pressed && styles.pressed]}><Text style={[styles.sendGlyph, { color: !sendMutation.isPending && canSend ? colors.onPrimary : colors.muted }]}>↑</Text></Pressable> : <IconButton name="mic.fill" accessibilityLabel="Record voice message" tone="primary" onPress={() => { if (!connection) { showAlert("Connect to send voice", "Voice messages can only be shared with your connected partner."); return; } if (!canSend) return; setVoiceOpen(true); }} />}</View></KeyboardAvoidingView><EmojiPicker visible={emojiOpen} onClose={() => setEmojiOpen(false)} onPick={(emoji) => setDraft((current) => `${current}${emoji}`)} />{voiceOpen && conversationId ? <VoiceSheet conversationId={conversationId} connId={connId} peerKey={connPeer} onClose={() => setVoiceOpen(false)} onSent={() => { stickToBottom.current = true; scrollToNewest(true); void utils.chat.list.invalidate(); }} /> : null}<Modal visible={Boolean(reactionTarget)} transparent animationType="slide" onRequestClose={() => setReactionTarget(null)}><BottomSheet><SheetHeader eyebrow="REACT" title="Choose a reaction" onClose={() => setReactionTarget(null)} /><View style={styles.quickRow}>{QUICK_REACTIONS.map((emoji) => { const mine = reactionTarget?.reactions.find((reaction) => reaction.mine)?.emoji === emoji; return <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={`React ${emoji}`} onPress={() => { if (reactionTarget) void toggleReaction(reactionTarget, emoji); }} style={[styles.quickCell, { backgroundColor: mine ? colors.soft : colors.surface, borderColor: mine ? colors.primary : colors.border, borderWidth: 1 }]}><Text style={styles.quickGlyph}>{emoji}</Text></Pressable>; })}</View><Text style={[styles.quickHint, { color: colors.muted }]}>Tap your current reaction again to remove it.</Text></BottomSheet></Modal></ScreenContainer>;
+  return <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}><KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={8}><View style={styles.headerRow}><IconButton name="chevron.left" accessibilityLabel="Go back" onPress={goBack} /><Avatar initials={initialsFor(connection?.peer ? connection.peer.displayName || "SP" : profile?.displayName || "YO", "YO")} size={42} online /><View style={styles.personCopy}><Text style={[styles.personName, { color: colors.foreground }]}>{partnerName}</Text><Text style={[styles.personStatus, { color: colors.success }]}>{!cryptoReady ? "Locked on this device" : needsPeerKey ? "Waiting for your partner" : "End-to-end encrypted"}</Text></View></View>{!cryptoReady ? <Pressable onPress={() => router.push("/restore-keys")} style={[styles.lockedBanner, { backgroundColor: colors.peach, borderColor: colors.warning }]}><Text style={[styles.lockedText, { color: colors.foreground }]}>Unlock with your recovery phrase to read and send messages.</Text></Pressable> : null}{needsPeerKey && cryptoReady ? <View style={[styles.lockedBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}><Text style={[styles.lockedText, { color: colors.muted }]}>Your partner is still setting up encryption. You can chat once they finish.</Text></View> : null}<FlatList ref={listRef} data={allMessages} keyExtractor={(item) => item.id} renderItem={({ item }) => <MessageRow message={item} seenLabel={item.id === lastReadMessageId ? seenLabel : null} connId={connId} peerKey={connPeer} peerInitials={initialsFor(connection?.peer?.displayName, "SP")} onLongPress={() => setReactionTarget(item)} />} contentContainerStyle={styles.messageList} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" onScroll={({ nativeEvent }) => { const distance = nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height - nativeEvent.contentOffset.y; stickToBottom.current = distance < 120; }} scrollEventThrottle={200} onContentSizeChange={() => { if (firstLayout.current) { firstLayout.current = false; scrollToNewest(false); } else if (stickToBottom.current) scrollToNewest(true); }} ListHeaderComponent={<View style={styles.dateDivider}><View style={[styles.divider, { backgroundColor: colors.border }]} /><Text style={[styles.dateLabel, { color: colors.muted }]}>TODAY</Text><View style={[styles.divider, { backgroundColor: colors.border }]} /></View>} ListEmptyComponent={<EmptyState glyph="✉" title="No messages yet" body="Send a note or share a photo or video to start your private conversation." />} /><View style={styles.composerRow}><IconButton name="plus" accessibilityLabel="Share a photo or video" onPress={pickImage} /><IconButton name="face.smiling" accessibilityLabel="Add emoji" onPress={() => setEmojiOpen(true)} /><TextInput value={draft} onChangeText={setDraft} placeholder={sendingImage ? "Sending media…" : "Write something..."} placeholderTextColor={colors.muted} style={[styles.composerInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.foreground }]} onSubmitEditing={send} returnKeyType="send" submitBehavior="submit" blurOnSubmit={false} multiline editable={!sendingImage && canSend} />{draft.trim() ? <Pressable onPress={send} accessibilityRole="button" accessibilityLabel="Send message" style={({ pressed }) => [styles.sendButton, { backgroundColor: !sendMutation.isPending && canSend ? colors.primary : colors.border }, pressed && styles.pressed]}><Text style={[styles.sendGlyph, { color: !sendMutation.isPending && canSend ? colors.onPrimary : colors.muted }]}>↑</Text></Pressable> : <IconButton name="mic.fill" accessibilityLabel="Record voice message" tone="primary" onPress={() => { if (!connection) { showAlert("Connect to send voice", "Voice messages can only be shared with your connected partner."); return; } if (!canSend) return; setVoiceOpen(true); }} />}</View></KeyboardAvoidingView><EmojiPicker visible={emojiOpen} onClose={() => setEmojiOpen(false)} onPick={(emoji) => setDraft((current) => `${current}${emoji}`)} />{voiceOpen && conversationId ? <VoiceSheet conversationId={conversationId} connId={connId} peerKey={connPeer} onClose={() => setVoiceOpen(false)} onSent={() => { stickToBottom.current = true; scrollToNewest(true); void utils.chat.list.invalidate(); }} /> : null}<Modal visible={Boolean(reactionTarget)} transparent animationType="slide" onRequestClose={() => setReactionTarget(null)}><BottomSheet><SheetHeader eyebrow="REACT" title="Choose a reaction" onClose={() => setReactionTarget(null)} /><View style={styles.quickRow}>{QUICK_REACTIONS.map((emoji) => { const mine = reactionTarget?.reactions.find((reaction) => reaction.mine)?.emoji === emoji; return <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={`React ${emoji}`} onPress={() => { if (reactionTarget) void toggleReaction(reactionTarget, emoji); }} style={[styles.quickCell, { backgroundColor: mine ? colors.soft : colors.surface, borderColor: mine ? colors.primary : colors.border, borderWidth: 1 }]}><Text style={styles.quickGlyph}>{emoji}</Text></Pressable>; })}</View><Text style={[styles.quickHint, { color: colors.muted }]}>Tap your current reaction again to remove it.</Text></BottomSheet></Modal></ScreenContainer>;
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  headerRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" },
-  headerActions: { flexDirection: "row", gap: 8, paddingTop: 5 },
-  personBar: { borderWidth: 1, borderRadius: 19, padding: 11, flexDirection: "row", alignItems: "center", marginBottom: 10 },
-  personCopy: { marginLeft: 10, flex: 1 },
-  personName: { fontSize: 14, lineHeight: 19, fontWeight: "800" },
-  personStatus: { fontSize: 12, lineHeight: 16, marginTop: 3, fontWeight: "700" },
-  privatePill: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: radius.full },
-  privateText: { fontSize: 11, lineHeight: 15, fontWeight: "800" },
-  searchBar: { minHeight: tap.control, borderRadius: 17, borderWidth: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 4, paddingVertical: 3, marginBottom: 8 },
-  searchInput: { flex: 1, fontSize: 15, lineHeight: 20, paddingHorizontal: 10 },
+  headerRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
+  personCopy: { flex: 1 },
+  personName: { fontSize: 16, lineHeight: 21, fontWeight: "800" },
+  personStatus: { fontSize: 12, lineHeight: 16, marginTop: 2, fontWeight: "700" },
   messageList: { paddingVertical: 15, paddingBottom: 18 },
   dateDivider: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 13 },
   divider: { flex: 1, height: 1 },

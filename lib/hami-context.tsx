@@ -40,14 +40,40 @@ export type Gift = {
   tone: string;
 };
 
+export type RelationshipType = "Partner" | "Family" | "Friend";
+
 export type PartnerProfile = {
   id: string;
   name: string;
   avatarUrl?: string;
   bio: string;
-  relationshipType: "Partner" | "Family" | "Friends" | "Private group";
+  relationshipType: RelationshipType;
+  /** Second-picker label: partner subtype or Nepali family relation. "" when unset. */
+  relationshipSubLabel: string;
+  /** Partner story start only. Family/Friend entries never carry one. */
   relationshipStartDate: string;
+  /** Optional YYYY-MM-DD birthday for Family/Friend birthday reminders. */
+  birthday: string;
 };
+
+/** Migrates stored profiles saved before Phase 13 (Friends/Private group taxonomy). */
+export function normalizePartner(input: unknown): PartnerProfile | null {
+  if (!input || typeof input !== "object") return null;
+  const raw = input as Partial<PartnerProfile> & { relationshipType?: string };
+  if (typeof raw.name !== "string") return null;
+  const relationshipType: RelationshipType =
+    raw.relationshipType === "Partner" ? "Partner" : raw.relationshipType === "Family" ? "Family" : "Friend";
+  return {
+    id: typeof raw.id === "string" && raw.id ? raw.id : `partner-${Date.now()}`,
+    name: raw.name,
+    avatarUrl: typeof raw.avatarUrl === "string" ? raw.avatarUrl : undefined,
+    bio: typeof raw.bio === "string" ? raw.bio : "",
+    relationshipType,
+    relationshipSubLabel: typeof raw.relationshipSubLabel === "string" ? raw.relationshipSubLabel : "",
+    relationshipStartDate: relationshipType === "Partner" && typeof raw.relationshipStartDate === "string" ? raw.relationshipStartDate : "",
+    birthday: typeof raw.birthday === "string" ? raw.birthday : "",
+  };
+}
 
 export type ConnectionStatus = "solo" | "pending" | "connected";
 
@@ -117,7 +143,10 @@ export function HamiProvider({ children }: { children: ReactNode }) {
         if (saved.letters) setLetters(saved.letters);
         if (saved.lastGift) setLastGift(saved.lastGift);
         if (typeof saved.connectionRequested === "boolean") setConnectionRequested(saved.connectionRequested);
-        if (saved.partner) setPartner(saved.partner);
+        if (saved.partner) {
+          const migrated = normalizePartner(saved.partner);
+          if (migrated) setPartner(migrated);
+        }
         if (saved.connectionStatus) setConnectionStatus(saved.connectionStatus);
         if (saved.inviteCode) setInviteCode(saved.inviteCode);
       } catch {
@@ -170,6 +199,11 @@ export function getDaysUntilNextDate(month: number, day: number, now = new Date(
   const next = new Date(now.getFullYear(), month - 1, day);
   if (next.getTime() < now.getTime()) next.setFullYear(now.getFullYear() + 1);
   return Math.max(0, Math.ceil((next.getTime() - now.getTime()) / 86_400_000));
+}
+
+/** Days until the next yearly occurrence of a YYYY-MM-DD birthday. */
+export function daysUntilBirthday(dateString: string, now = new Date()): number {
+  return getDaysUntilNextDate(Number(dateString.slice(5, 7)), Number(dateString.slice(8, 10)), now);
 }
 
 export function calculateTogetherDuration(startDate: string, now = new Date()) {

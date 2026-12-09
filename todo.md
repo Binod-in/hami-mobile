@@ -114,3 +114,13 @@
 - [x] Add connection removal with confirmation and solo-state restoration
 - [x] Validate invite deep-link, gallery, edit, and removal code paths with TypeScript, lint, unit tests, and static review; interactive preview remains pending server stability
 - [ ] Save a new checkpoint for the partner-linking and shared-gallery upgrade
+
+# Phase 13 — Redmi Polish Pass
+
+- [x] Add My profile screen (photo, name, bio, city, DOB, edit + recovery entries); Home avatar and More card open it
+- [x] Tidy Add Moment sheet layout (Home + Today) with no behaviour change
+- [x] Tidy New Memory form and add E2EE photo/video attach with media in the detail view
+- [x] Clean chat header (back, avatar, name, E2E note) and keep the composer above the Android keyboard
+- [x] Redesign Add Your Person flow (Partner/Family/Friend, second pickers, calendar dates, birthday reminders)
+- [x] Capture before/after screenshots of every changed screen
+- [x] Keep all tests green (94/94) with TypeScript and lint clean, and ship a fresh preview build link/QR

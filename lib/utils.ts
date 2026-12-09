@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { getDaysUntilNextDate } from "@/lib/hami-context";
+import { daysUntilBirthday as daysUntilBirthdayDate, getDaysUntilNextDate } from "@/lib/hami-context";
 
 /**
  * Combines class names using clsx and tailwind-merge.
@@ -30,4 +30,9 @@ export function parseMonthDay(dateString: string): { month: number; day: number 
 export function daysUntilAnniversary(dateString: string): number {
   const { month, day } = parseMonthDay(dateString);
   return getDaysUntilNextDate(month, day);
+}
+
+/** Days until the next yearly occurrence of a YYYY-MM-DD birthday. */
+export function daysUntilBirthday(dateString: string, now = new Date()): number {
+  return daysUntilBirthdayDate(dateString, now);
 }

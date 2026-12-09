@@ -58,11 +58,11 @@ export default function ConnectionSettingsScreen() {
       <BackHeader eyebrow="CONNECTION SETTINGS" title="Your shared space" subtitle="Manage who appears in your relationship story." onBack={() => router.back()} />
       <Surface style={styles.card}>
         <Text style={[styles.cardTitle, { color: colors.foreground }]}>{displayName}</Text>
-        {partner ? <Text style={[styles.cardBody, { color: colors.muted }]}>{partner.relationshipType} · {partner.relationshipStartDate}</Text> : null}
+        {partner ? <Text style={[styles.cardBody, { color: colors.muted }]}>{[partner.relationshipType, partner.relationshipSubLabel, partner.relationshipType === "Partner" ? partner.relationshipStartDate : partner.birthday ? `Birthday ${partner.birthday}` : ""].filter(Boolean).join(" · ")}</Text> : null}
         {connection?.peer ? <Text style={[styles.cardBody, { color: colors.muted }]}>Connected account{connection.peer.username ? ` · @${connection.peer.username}` : ""}</Text> : null}
         <Text style={[styles.cardBody, { color: colors.muted }]}>{partner?.bio || "No private details added yet."}</Text>
       </Surface>
-      <PrimaryButton label="Edit partner details" icon="pencil" onPress={() => router.push("/partner-setup")} />
+      <PrimaryButton label="Edit details" icon="pencil" onPress={() => router.push("/partner-setup")} />
       <View style={styles.galleryGap}>
         <ActionRow icon="▧" title="Open shared gallery" detail="View and add connected memories" onPress={() => router.push("/gallery")} />
       </View>

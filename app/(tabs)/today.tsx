@@ -145,12 +145,15 @@ export default function TodayScreen() {
       <Modal visible={composerOpen} animationType="slide" transparent onRequestClose={() => setComposerOpen(false)}>
         <BottomSheet>
           <SheetHeader eyebrow="ADD TO TODAY" title="A small moment" onClose={() => setComposerOpen(false)} />
+          <FieldLabel>Moment title</FieldLabel>
           <HamiInput value={title} onChangeText={setTitle} placeholder="What happened?" returnKeyType="next" />
-          <HamiTextArea value={detail} onChangeText={setDetail} placeholder="Add a little detail (optional)" style={styles.composerArea} />
           <FieldLabel>Your mood</FieldLabel>
           <View style={styles.moodGrid}>
             {moodOptions.map((mood) => <MoodOption key={mood.label} label={mood.label} emoji={mood.emoji} selected={selectedMood.label === mood.label} onPress={() => setSelectedMood(mood)} style={styles.moodOption} emojiStyle={styles.moodEmoji} />)}
           </View>
+          <FieldLabel>Details</FieldLabel>
+          <HamiTextArea value={detail} onChangeText={setDetail} placeholder="Add a little detail (optional)" style={styles.composerArea} />
+          <Text style={[styles.composerHelper, { color: colors.muted }]}>A sentence or two is enough — it appears in your timeline below.</Text>
           <PrimaryButton label="Save moment" icon="checkmark" onPress={saveUpdate} />
         </BottomSheet>
       </Modal>
@@ -198,7 +201,8 @@ const styles = StyleSheet.create({
   footerText: { fontSize: 13, lineHeight: 19, marginTop: spacing.xs },
   pressed: { opacity: 0.7, transform: [{ scale: 0.98 }] },
   composerArea: { minHeight: 96 },
-  moodGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginBottom: 19 },
+  composerHelper: { fontSize: 12, lineHeight: 17, marginBottom: spacing.lg },
+  moodGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginBottom: spacing.xl },
   moodOption: { flexGrow: 1, flexBasis: "30%", minHeight: 60 },
   moodEmoji: { fontSize: 19, marginBottom: 3 },
 });

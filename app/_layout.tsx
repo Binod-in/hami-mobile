@@ -106,6 +106,7 @@ export default function RootLayout() {
                 <Stack.Screen name="restore-keys" />
                 <Stack.Screen name="profile-setup" />
                 <Stack.Screen name="profile-settings" />
+                <Stack.Screen name="profile" />
                 <Stack.Screen name="partner-setup" />
                 <Stack.Screen name="invite" />
                 <Stack.Screen name="connect" />

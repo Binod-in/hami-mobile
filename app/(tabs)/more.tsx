@@ -6,7 +6,7 @@ import { showAlert } from "@/lib/alert";
 import { ScreenContainer } from "@/components/screen-container";
 import { ActionRow, Avatar, BottomSheet, HamiInput, HamiTextArea, IconButton, Pill, PrimaryButton, ScreenTitle, SecureInput, SectionHeading, SheetHeader, Surface, TextButton } from "@/components/hami-primitives";
 import { giftOptions, useHami, getDaysUntilNextDate, type Gift } from "@/lib/hami-context";
-import { daysUntilAnniversary, initialsFor } from "@/lib/utils";
+import { daysUntilAnniversary, daysUntilBirthday, initialsFor } from "@/lib/utils";
 import { useColors } from "@/hooks/use-colors";
 import { useAccount } from "@/lib/account-context";
 import { RecoveryView } from "@/components/recovery-view";
@@ -121,6 +121,13 @@ export default function MoreScreen() {
       setInviteBusy(false);
     }
   };
+  const importantDatesDetail = !partner
+    ? "Add a story start date to see your countdown"
+    : partner.relationshipType === "Partner" && partner.relationshipStartDate
+      ? `${daysUntilAnniversary(partner.relationshipStartDate)} days until your anniversary`
+      : partner.birthday
+        ? (() => { const days = daysUntilBirthday(partner.birthday); return days === 0 ? `${partner.name}’s birthday is today!` : `${partner.name}’s birthday in ${days} ${days === 1 ? "day" : "days"}`; })()
+        : "Add their birthday to see a countdown";
   const sheetEyebrow = panel === "connect" ? "PRIVATE CONNECTION" : panel === "dates" ? "YOUR SHARED CALENDAR" : panel === "letters" ? "WRITE FOR LATER" : panel === "gifts" ? "SEND A LITTLE LOVE" : panel === "privacy" || panel === "password" || panel === "delete" || panel === "recovery" ? "YOUR ACCOUNT" : "KEEP GROWING TOGETHER";
   const sheetTitle = panel === "connect" ? "Connect" : panel === "dates" ? "Important dates" : panel === "letters" ? "A new letter" : panel === "gifts" ? "Virtual gifts" : panel === "privacy" ? "Profile & privacy" : panel === "password" ? "Change password" : panel === "recovery" ? "Recovery phrase" : panel === "delete" ? "Delete account" : "Together, on purpose";
 
@@ -128,9 +135,9 @@ export default function MoreScreen() {
     <ScreenContainer className="px-5 pt-4" edges={["top", "left", "right"]}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
         <ScreenTitle eyebrow="YOUR PRIVATE HOME" title="More" subtitle="The little things that keep you close" right={<IconButton name="ellipsis" accessibilityLabel="More options" onPress={() => {}} />} />
-        <View style={styles.profileCard}>
+        <Pressable onPress={() => router.push("/profile")} accessibilityRole="button" accessibilityLabel="Open my profile" style={({ pressed }) => [styles.profileCard, pressed && styles.pressed]}>
           <View style={styles.profileTop}>
-            <Avatar initials={initials} size={56} />
+            <Avatar initials={initials} size={56} avatarUrl={profile?.avatarUrl} />
             <View style={styles.profileCopy}>
               <Text style={styles.profileName}>{profile?.displayName || "Your shared home"}</Text>
               <Text style={styles.profileHandle}>Your shared home · Private</Text>
@@ -138,15 +145,15 @@ export default function MoreScreen() {
             <Pill label={connection ? "CONNECTED" : "PRIVATE"} color={connection ? "#4A9276" : "#775060"} />
           </View>
           <Text style={styles.profileQuote}>“Far apart. Still together.”</Text>
-        </View>
+        </Pressable>
 
         <View style={styles.section}>
           <SectionHeading title="Stay connected" />
-          <ActionRow icon="♥" title={partner ? "Partner profile" : "Add your person"} detail={partner ? `${partner.name} · ${partner.relationshipType}` : "Add their name, photo, details, and start date"} onPress={() => router.push("/partner-setup")} />
+          <ActionRow icon="♥" title={partner ? `${partner.relationshipType} profile` : "Add your person"} detail={partner ? `${partner.name} · ${[partner.relationshipSubLabel, partner.relationshipType].filter(Boolean).join(" · ")}` : "Add their name, photo, details, and start date"} onPress={() => router.push("/partner-setup")} />
           <ActionRow icon="↗" title="Invite your person" detail="Create a private link for their own account" onPress={() => router.push("/invite")} />
           <ActionRow icon="▧" title="Shared gallery" detail={connection ? "Add and view photos together" : "Available after connection"} onPress={() => router.push("/gallery")} />
           <ActionRow icon="⌁" title="Connect with someone" detail={connection ? `Connected${connection.peer?.displayName ? ` with ${connection.peer.displayName}` : ""}` : "Share your invite code or enter theirs"} onPress={() => setPanel("connect")} />
-          <ActionRow icon="♡" title="Important dates" detail={partner ? `${daysUntilAnniversary(partner.relationshipStartDate)} days until your anniversary` : "Add a story start date to see your countdown"} onPress={() => setPanel("dates")} />
+          <ActionRow icon="♡" title="Important dates" detail={importantDatesDetail} onPress={() => setPanel("dates")} />
           <ActionRow icon="✉" title="Letters" detail={`${letters.length} private notes · write for later`} onPress={() => setPanel("letters")} />
           <ActionRow icon="✦" title="Virtual gifts" detail={lastGift ? `Last sent: ${lastGift.name}` : "Send a free little surprise"} onPress={() => setPanel("gifts")} />
         </View>

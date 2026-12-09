@@ -14,10 +14,11 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { IconSymbol, type IconSymbolName } from "@/components/ui/icon-symbol";
 import { useColors } from "@/hooks/use-colors";
+import { parseDateOnly } from "@/lib/couple-dates";
 import { radius, readableOn, shadows, spacing, tap } from "@/lib/design-tokens";
 
 type SurfaceProps = {
@@ -329,6 +330,117 @@ export function FieldLabel({ children }: { children: ReactNode }) {
   return <Text style={[styles.fieldLabel, { color: colors.muted }]}>{children}</Text>;
 }
 
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAY_HEADS = ["S", "M", "T", "W", "T", "F", "S"];
+
+function toISODate(year: number, month: number, day: number): string {
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function formatLongDate(value: string): string {
+  const parsed = parseDateOnly(value);
+  if (!parsed) return value;
+  return `${parsed.day} ${MONTH_NAMES[parsed.month - 1]} ${parsed.year}`;
+}
+
+/**
+ * Calendar date picker matching the HAMI field style. Sunday-first weeks
+ * (Nepali convention), month/year steppers, min/max clamping, optional
+ * clear. Value is "" or strict YYYY-MM-DD — never a typed string.
+ */
+export function HamiDatePicker({ value, onChange, placeholder = "Choose a date", optional = false, maxDate, minDate = "1900-01-01" }: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  optional?: boolean;
+  maxDate?: string;
+  minDate?: string;
+}) {
+  const colors = useColors();
+  const [open, setOpen] = useState(false);
+  const todayISO = useMemo(() => {
+    const now = new Date();
+    return toISODate(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  }, []);
+  const max = maxDate ?? todayISO;
+  const selected = parseDateOnly(value);
+  const [view, setView] = useState(() => (selected
+    ? { year: selected.year, month: selected.month }
+    : { year: Number(todayISO.slice(0, 4)), month: Number(todayISO.slice(5, 7)) }));
+
+  const shift = (months: number) => {
+    const total = view.year * 12 + (view.month - 1) + months;
+    setView({ year: Math.floor(total / 12), month: (total % 12) + 1 });
+  };
+
+  const daysInMonth = new Date(view.year, view.month, 0).getDate();
+  const leadingBlanks = new Date(view.year, view.month - 1, 1).getDay();
+  const cells: (number | null)[] = [...Array<null>(leadingBlanks).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
+
+  return (
+    <View style={styles.datePicker}>
+      <View style={styles.dateFieldRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={value ? `Chosen date ${formatLongDate(value)}. Change date.` : placeholder}
+          onPress={() => setOpen((current) => !current)}
+          style={({ pressed }) => [styles.dateField, { backgroundColor: colors.surface, borderColor: open ? colors.primary : colors.border }, pressed && styles.pressed]}
+        >
+          <Text style={[styles.dateGlyph, { color: colors.primary }]}>▦</Text>
+          <Text style={[styles.dateText, { color: value ? colors.foreground : colors.muted }]}>{value ? formatLongDate(value) : placeholder}</Text>
+          <Text style={[styles.dateCaret, { color: colors.muted }]}>{open ? "▴" : "▾"}</Text>
+        </Pressable>
+        {optional && value ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear date"
+            onPress={() => onChange("")}
+            style={({ pressed }) => [styles.dateClear, { borderColor: colors.border }, pressed && styles.pressed]}
+          >
+            <Text style={[styles.dateClearText, { color: colors.muted }]}>Clear</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {open ? (
+        <View style={[styles.dateCalendar, shadows.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.dateNav}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Previous year" onPress={() => shift(-12)} style={({ pressed }) => [styles.dateStep, pressed && styles.pressed]}><Text style={[styles.dateStepText, { color: colors.foreground }]}>«</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => shift(-1)} style={({ pressed }) => [styles.dateStep, pressed && styles.pressed]}><Text style={[styles.dateStepText, { color: colors.foreground }]}>‹</Text></Pressable>
+            <Text style={[styles.dateMonth, { color: colors.foreground }]}>{MONTH_NAMES[view.month - 1]} {view.year}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={() => shift(1)} style={({ pressed }) => [styles.dateStep, pressed && styles.pressed]}><Text style={[styles.dateStepText, { color: colors.foreground }]}>›</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Next year" onPress={() => shift(12)} style={({ pressed }) => [styles.dateStep, pressed && styles.pressed]}><Text style={[styles.dateStepText, { color: colors.foreground }]}>»</Text></Pressable>
+          </View>
+          <View style={styles.dateGrid}>
+            {WEEKDAY_HEADS.map((head, index) => (
+              <Text key={`${head}-${index}`} style={[styles.dateHead, { color: colors.muted }]}>{head}</Text>
+            ))}
+            {cells.map((day, index) => {
+              if (day === null) return <View key={`blank-${index}`} style={styles.dateCell} />;
+              const iso = toISODate(view.year, view.month, day);
+              const disabled = iso < minDate || iso > max;
+              const isSelected = iso === value;
+              const isToday = iso === todayISO;
+              return (
+                <Pressable
+                  key={iso}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${day} ${MONTH_NAMES[view.month - 1]} ${view.year}`}
+                  accessibilityState={{ selected: isSelected, disabled }}
+                  disabled={disabled}
+                  onPress={() => { onChange(iso); setOpen(false); }}
+                  style={[styles.dateCell, styles.dateDay, isSelected && { backgroundColor: colors.primary }, !isSelected && isToday && { borderColor: colors.primary, borderWidth: 1 }, disabled && styles.dateDisabled]}
+                >
+                  <Text style={[styles.dateDayText, { color: isSelected ? colors.onPrimary : colors.foreground }]}>{day}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export function FormError({ message }: { message?: string }) {
   const colors = useColors();
   if (!message) return null;
@@ -458,6 +570,25 @@ export const styles = StyleSheet.create({
     marginBottom: 10,
   },
   fieldLabel: { fontSize: 12, lineHeight: 16, fontWeight: "800", marginBottom: spacing.sm, marginTop: 6 },
+  datePicker: { marginBottom: 10 },
+  dateFieldRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  dateField: { flex: 1, minHeight: tap.control, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  dateGlyph: { fontSize: 18 },
+  dateText: { flex: 1, fontSize: 15, lineHeight: 20, fontWeight: "600" },
+  dateCaret: { fontSize: 13 },
+  dateClear: { minHeight: tap.control, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.md, alignItems: "center", justifyContent: "center" },
+  dateClearText: { fontSize: 13, lineHeight: 18, fontWeight: "800" },
+  dateCalendar: { borderWidth: 1, borderRadius: radius.lg, padding: spacing.md, marginTop: spacing.sm },
+  dateNav: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.sm },
+  dateStep: { width: tap.min, height: tap.min, alignItems: "center", justifyContent: "center" },
+  dateStepText: { fontSize: 20, fontWeight: "800" },
+  dateMonth: { fontSize: 15, lineHeight: 20, fontWeight: "800" },
+  dateGrid: { flexDirection: "row", flexWrap: "wrap" },
+  dateHead: { flexBasis: "14.2857%", textAlign: "center", fontSize: 11, lineHeight: 15, fontWeight: "800", paddingVertical: 6 },
+  dateCell: { flexBasis: "14.2857%", height: 40, alignItems: "center", justifyContent: "center" },
+  dateDay: { borderRadius: 20 },
+  dateDayText: { fontSize: 14, lineHeight: 19, fontWeight: "700" },
+  dateDisabled: { opacity: 0.25 },
   formError: { fontSize: 13, lineHeight: 18, marginBottom: spacing.md },
   actionRow: {
     minHeight: 68,

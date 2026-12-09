@@ -7,7 +7,7 @@ import { Avatar, BottomSheet, FieldLabel, HamiInput, HamiTextArea, IconButton, M
 import { RitualSection } from "@/components/ritual-cards";
 import { SurpriseCards, UpcomingDatesCard } from "@/components/couple-date-cards";
 import { getTogetherDuration, moodOptions, useHami } from "@/lib/hami-context";
-import { daysUntilAnniversary, initialsFor } from "@/lib/utils";
+import { daysUntilAnniversary, daysUntilBirthday, initialsFor } from "@/lib/utils";
 import { useMomentComposer } from "@/hooks/use-moment-composer";
 import { useSharedUpdates } from "@/hooks/use-shared-updates";
 import { useColors } from "@/hooks/use-colors";
@@ -33,8 +33,16 @@ export default function HomeScreen() {
   const { updates, createUpdate } = useSharedUpdates();
   const displayName = profile?.displayName || "your person";
   const initials = initialsFor(profile?.displayName, "YOU");
-  const duration = useMemo(() => partner ? getTogetherDuration(partner.relationshipStartDate) : null, [partner]);
-  const anniversaryDays = partner ? daysUntilAnniversary(partner.relationshipStartDate) : null;
+  const hasStory = partner?.relationshipType === "Partner" && Boolean(partner.relationshipStartDate);
+  const duration = useMemo(() => hasStory && partner ? getTogetherDuration(partner.relationshipStartDate) : null, [hasStory, partner]);
+  const anniversaryDays = hasStory && partner ? daysUntilAnniversary(partner.relationshipStartDate) : null;
+  const birthdayDays = partner && partner.relationshipType !== "Partner" && partner.birthday ? daysUntilBirthday(partner.birthday) : null;
+  const heroTitle = !partner ? <>Your space,{"\n"}your story.</> : partner.relationshipType === "Partner" ? <>Still choosing{"\n"}each other.</> : partner.relationshipType === "Family" ? <>Family,{"\n"}close by heart.</> : <>A friend{"\n"}worth keeping.</>;
+  const heroBody = !partner
+    ? "Add your partner’s name, photo, details, and start date when you’re ready."
+    : hasStory
+      ? `${partner.bio || "A shared story worth keeping."} Together for ${duration?.years ?? 0} years, ${duration?.months ?? 0} months, and ${duration?.days ?? 0} days.`
+      : `${partner.bio || "Someone worth keeping close."}${birthdayDays === 0 ? " Their birthday is today — make it special." : birthdayDays !== null ? ` Their birthday is in ${birthdayDays} ${birthdayDays === 1 ? "day" : "days"}.` : ""}`;
   const [composerOpen, setComposerOpen] = useState(false);
   const { title, setTitle, detail, setDetail, selectedMood, setSelectedMood, saveMoment } = useMomentComposer(moodOptions[1]);
 
@@ -50,7 +58,9 @@ export default function HomeScreen() {
           </View>
           <View style={styles.topActions}>
             <IconButton name="bell.fill" accessibilityLabel="Notifications" onPress={() => {}} />
-            <Avatar initials={initials} size={44} online />
+            <Pressable onPress={() => router.push("/profile")} accessibilityRole="button" accessibilityLabel="Open my profile" style={({ pressed }) => pressed && styles.pressed}>
+              <Avatar initials={initials} size={44} avatarUrl={profile?.avatarUrl} online />
+            </Pressable>
           </View>
         </View>
 
@@ -67,11 +77,10 @@ export default function HomeScreen() {
             <Pill label={partner ? "CONNECTED" : "YOUR SPACE"} color={partner ? "#4A9276" : "#775060"} />
           </View>
           <Text style={styles.heroKicker}>{partner ? `${profile?.displayName ?? "YOU"} & ${partner.name.toUpperCase()}` : "A PRIVATE HOME FOR YOU"}</Text>
-          <Text style={styles.heroTitle}>{partner ? <>Still choosing{"\n"}each other.</> : <>Your space,{
-            "\n"}your story.</>}</Text>
-          <Text style={styles.heroBody}>{partner ? `${partner.bio || "A shared story worth keeping."} Together for ${duration?.years ?? 0} years, ${duration?.months ?? 0} months, and ${duration?.days ?? 0} days.` : "Add your partner’s name, photo, details, and start date when you’re ready."}</Text>
+          <Text style={styles.heroTitle}>{heroTitle}</Text>
+          <Text style={styles.heroBody}>{heroBody}</Text>
           <View style={styles.heroFooter}>
-            {partner && duration && anniversaryDays !== null ? <><View><Text style={styles.heroStat}>{duration.totalDays.toLocaleString()}</Text><Text style={styles.heroStatLabel}>days together</Text></View><View style={styles.heroDivider} /><View><Text style={styles.heroStat}>{anniversaryDays}</Text><Text style={styles.heroStatLabel}>days to anniversary</Text></View></> : <View><Text style={styles.heroStat}>—</Text><Text style={styles.heroStatLabel}>not connected yet</Text></View>}
+            {partner && duration && anniversaryDays !== null ? <><View><Text style={styles.heroStat}>{duration.totalDays.toLocaleString()}</Text><Text style={styles.heroStatLabel}>days together</Text></View><View style={styles.heroDivider} /><View><Text style={styles.heroStat}>{anniversaryDays}</Text><Text style={styles.heroStatLabel}>days to anniversary</Text></View></> : partner && birthdayDays !== null ? <View><Text style={styles.heroStat}>{birthdayDays === 0 ? "Today!" : birthdayDays}</Text><Text style={styles.heroStatLabel}>{birthdayDays === 0 ? "their birthday" : birthdayDays === 1 ? "day to birthday" : "days to birthday"}</Text></View> : <View><Text style={styles.heroStat}>—</Text><Text style={styles.heroStatLabel}>{partner ? "no birthday set" : "not connected yet"}</Text></View>}
             <Pressable onPress={() => router.push(partner ? "/more" : "/partner-setup")} accessibilityRole="button" accessibilityLabel={partner ? "Open More" : "Add your person"} style={({ pressed }) => [styles.heroArrow, pressed && styles.pressed]}><Text style={styles.heroArrowText}>{partner ? "↗" : "+"}</Text></Pressable>
           </View>
         </View>
@@ -112,10 +121,13 @@ export default function HomeScreen() {
       <Modal visible={composerOpen} animationType="slide" transparent onRequestClose={() => setComposerOpen(false)}>
         <BottomSheet>
           <SheetHeader eyebrow="A MOMENT FROM TODAY" title="What’s happening?" onClose={() => setComposerOpen(false)} />
+          <FieldLabel>Moment title</FieldLabel>
           <HamiInput value={title} onChangeText={setTitle} placeholder="Give it a name" returnKeyType="next" />
-          <HamiTextArea value={detail} onChangeText={setDetail} placeholder="Add a little detail..." style={styles.composerArea} />
           <FieldLabel>How are you feeling?</FieldLabel>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moodRow}>{moodOptions.map((mood) => <MoodOption key={mood.label} label={mood.label} emoji={mood.emoji} selected={selectedMood.label === mood.label} onPress={() => setSelectedMood(mood)} style={styles.moodOption} />)}</ScrollView>
+          <FieldLabel>Details</FieldLabel>
+          <HamiTextArea value={detail} onChangeText={setDetail} placeholder="Add a little detail..." style={styles.composerArea} />
+          <Text style={[styles.composerHelper, { color: colors.muted }]}>A sentence or two is enough — it appears in your Today timeline.</Text>
           <PrimaryButton label="Save today’s moment" icon="checkmark" onPress={saveUpdate} />
         </BottomSheet>
       </Modal>
@@ -177,6 +189,7 @@ const styles = StyleSheet.create({
   quoteBy: { fontSize: 12, lineHeight: 16, marginTop: 9 },
   pressed: { opacity: 0.72, transform: [{ scale: 0.985 }] },
   composerArea: { minHeight: 96 },
-  moodRow: { gap: spacing.sm, paddingBottom: spacing.lg },
+  composerHelper: { fontSize: 12, lineHeight: 17, marginBottom: spacing.lg },
+  moodRow: { gap: spacing.sm, paddingBottom: spacing.xl },
   moodOption: { minWidth: 72, minHeight: 64, paddingHorizontal: 7 },
 });

@@ -8,13 +8,18 @@ import { cachedPeerSummaries, myConnectionIds, parseCalendarDate, requireConnect
 import { isUniqueViolation, requireDb } from "../db";
 import { beforeCursor, clampLimit, cursorSchema, nextCursorOf } from "../listing";
 import {
+  ALLOWED_IMAGE_MIME_TYPES,
+  ALLOWED_VIDEO_MIME_TYPES,
   assertMediaKey,
   deleteMediaKeysBestEffort,
   issueMediaUploadUrl,
   MAX_CHAT_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
   verifyUploadedObject,
   withDownloadUrls,
 } from "../storage";
+
+const MEMORY_MEDIA_MIME_TYPES = [...ALLOWED_IMAGE_MIME_TYPES, ...ALLOWED_VIDEO_MIME_TYPES] as const;
 
 const memoryDateInput = z.string().trim().min(1).max(32).nullable().optional();
 
@@ -113,18 +118,19 @@ export const memoriesRouter = router({
 
   issuePhotoUploadUrl: mediaProcedure.input(z.object({
     memoryId: z.string().uuid(),
-    mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
-    byteSize: z.number().int().positive().max(MAX_CHAT_IMAGE_BYTES),
+    mimeType: z.enum(MEMORY_MEDIA_MIME_TYPES),
+    byteSize: z.number().int().positive().max(MAX_VIDEO_BYTES),
   })).mutation(async ({ ctx, input }) => {
     const db = await requireDb();
     await requireMemoryAuthor(db, input.memoryId, ctx.user.id);
-    return issueMediaUploadUrl({ purpose: "memory", mimeType: input.mimeType, byteSize: input.byteSize, maxBytes: MAX_CHAT_IMAGE_BYTES });
+    const maxBytes = input.mimeType.startsWith("video/") ? MAX_VIDEO_BYTES : MAX_CHAT_IMAGE_BYTES;
+    return issueMediaUploadUrl({ purpose: "memory", mimeType: input.mimeType, byteSize: input.byteSize, maxBytes, allowed: MEMORY_MEDIA_MIME_TYPES });
   }),
 
   attachPhoto: mediaProcedure.input(z.object({
     memoryId: z.string().uuid(),
     storageKey: z.string().min(1).max(500),
-    mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    mimeType: z.enum(MEMORY_MEDIA_MIME_TYPES),
     wrappedDek: ciphertextField(ENVELOPE_CT_LIMITS.wrappedDek),
     width: z.number().int().positive().max(8000).optional(),
     height: z.number().int().positive().max(8000).optional(),
@@ -132,7 +138,8 @@ export const memoriesRouter = router({
     const db = await requireDb();
     await requireMemoryAuthor(db, input.memoryId, ctx.user.id);
     assertMediaKey(input.storageKey, "memory");
-    const verified = await verifyUploadedObject({ key: input.storageKey, maxBytes: MAX_CHAT_IMAGE_BYTES });
+    const maxBytes = input.mimeType.startsWith("video/") ? MAX_VIDEO_BYTES : MAX_CHAT_IMAGE_BYTES;
+    const verified = await verifyUploadedObject({ key: input.storageKey, maxBytes });
     try {
       const [attached] = await db.insert(memoryAttachments)
         .values({
