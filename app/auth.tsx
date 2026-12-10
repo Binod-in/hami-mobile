@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { FormError, HamiInput, IconButton, PrimaryButton, SecureInput, TextButton } from "@/components/hami-primitives";
 import { useAccount } from "@/lib/account-context";
+import { useAndroidFocusScroll } from "@/hooks/use-android-focus-scroll";
 import { useColors } from "@/hooks/use-colors";
 import { radius, shadows, spacing, tap } from "@/lib/design-tokens";
 import { trpc } from "@/lib/trpc";
@@ -21,6 +22,10 @@ export default function AuthScreen() {
   const [error, setError] = useState("");
   const [providerNotice, setProviderNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const { scrollRef, onScroll, ensureVisible } = useAndroidFocusScroll();
+  const nameWrap = useRef<View>(null);
+  const emailWrap = useRef<View>(null);
+  const passwordWrap = useRef<View>(null);
 
   const providers = [
     { id: "google" as const, label: "Google login", glyph: "G", color: "#4285F4", configured: configQuery.data?.google ?? false },
@@ -58,8 +63,8 @@ export default function AuthScreen() {
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "bottom", "left", "right"]}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} showsVerticalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.brandRow}>
             <View>
               <Text style={[styles.brand, { color: colors.foreground }]}>HAMI</Text>
@@ -100,12 +105,15 @@ export default function AuthScreen() {
             <Text style={[styles.orText, { color: colors.muted }]}>use your HAMI account</Text>
             <View style={[styles.orLine, { backgroundColor: colors.border }]} />
           </View>
-          {mode === "register" ? <HamiInput value={name} onChangeText={setName} placeholder="Your name (optional)" /> : null}
-          <HamiInput value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="Email address" />
-          <View>
+          {mode === "register" ? <View ref={nameWrap} collapsable={false}><HamiInput value={name} onChangeText={setName} placeholder="Your name (optional)" onFocus={() => ensureVisible(nameWrap)} /></View> : null}
+          <View ref={emailWrap} collapsable={false}>
+            <HamiInput value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="Email address" onFocus={() => ensureVisible(emailWrap)} />
+          </View>
+          <View ref={passwordWrap} collapsable={false}>
             <SecureInput
               value={password}
               onChangeText={setPassword}
+              onFocus={() => ensureVisible(passwordWrap)}
               placeholder={mode === "register" ? "Create a password (10+ characters)" : "Password"}
               onSubmitEditing={submit}
               returnKeyType="done"

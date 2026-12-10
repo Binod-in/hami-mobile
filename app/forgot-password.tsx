@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { FieldLabel, FormError, HamiInput, IconButton, PrimaryButton, SecureInput, TextButton } from "@/components/hami-primitives";
 import { useAccount } from "@/lib/account-context";
+import { useAndroidFocusScroll } from "@/hooks/use-android-focus-scroll";
 import { useColors } from "@/hooks/use-colors";
 import { spacing } from "@/lib/design-tokens";
 
@@ -18,6 +19,10 @@ export default function ForgotPasswordScreen() {
   const [newPassword, setNewPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { scrollRef, onScroll, ensureVisible } = useAndroidFocusScroll();
+  const emailWrap = useRef<View>(null);
+  const codeWrap = useRef<View>(null);
+  const passwordWrap = useRef<View>(null);
 
   const request = async () => {
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
@@ -57,8 +62,8 @@ export default function ForgotPasswordScreen() {
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "bottom", "left", "right"]}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <IconButton name="chevron.left" accessibilityLabel="Go back" onPress={() => router.back()} />
           <View style={styles.heading}>
             <Text style={[styles.eyebrow, { color: colors.primary }]}>ACCOUNT RECOVERY</Text>
@@ -68,37 +73,46 @@ export default function ForgotPasswordScreen() {
           {step === "request" ? (
             <View>
               <FieldLabel>Email address</FieldLabel>
-              <HamiInput
-                value={email}
-                onChangeText={(value) => { setEmail(value); setError(""); }}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                placeholder="you@example.com"
-                returnKeyType="send"
-                onSubmitEditing={request}
-              />
+              <View ref={emailWrap} collapsable={false}>
+                <HamiInput
+                  value={email}
+                  onChangeText={(value) => { setEmail(value); setError(""); }}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  placeholder="you@example.com"
+                  returnKeyType="send"
+                  onSubmitEditing={request}
+                  onFocus={() => ensureVisible(emailWrap)}
+                />
+              </View>
               <FormError message={error} />
               <PrimaryButton label={busy ? "Sending…" : "Send reset code"} icon="paperplane.fill" onPress={request} />
             </View>
           ) : (
             <View>
               <FieldLabel>Reset code</FieldLabel>
-              <HamiInput
-                value={code}
-                onChangeText={(value) => { setCode(value); setError(""); }}
-                keyboardType="number-pad"
-                maxLength={6}
-                placeholder="123456"
-                style={styles.codeInput}
-              />
+              <View ref={codeWrap} collapsable={false}>
+                <HamiInput
+                  value={code}
+                  onChangeText={(value) => { setCode(value); setError(""); }}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  placeholder="123456"
+                  style={styles.codeInput}
+                  onFocus={() => ensureVisible(codeWrap)}
+                />
+              </View>
               <FieldLabel>New password</FieldLabel>
-              <SecureInput
-                value={newPassword}
-                onChangeText={(value) => { setNewPassword(value); setError(""); }}
-                placeholder="10+ characters"
-                returnKeyType="send"
-                onSubmitEditing={confirm}
-              />
+              <View ref={passwordWrap} collapsable={false}>
+                <SecureInput
+                  value={newPassword}
+                  onChangeText={(value) => { setNewPassword(value); setError(""); }}
+                  placeholder="10+ characters"
+                  returnKeyType="send"
+                  onSubmitEditing={confirm}
+                  onFocus={() => ensureVisible(passwordWrap)}
+                />
+              </View>
               <FormError message={error} />
               <PrimaryButton label={busy ? "Resetting…" : "Set new password"} icon="lock.fill" onPress={confirm} />
             </View>

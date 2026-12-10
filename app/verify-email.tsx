@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { FieldLabel, FormError, HamiInput, IconButton, PrimaryButton, TextButton } from "@/components/hami-primitives";
 import { useAccount } from "@/lib/account-context";
+import { useAndroidFocusScroll } from "@/hooks/use-android-focus-scroll";
 import { useColors } from "@/hooks/use-colors";
 import { spacing } from "@/lib/design-tokens";
 
@@ -16,6 +17,8 @@ export default function VerifyEmailScreen() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const { scrollRef, onScroll, ensureVisible } = useAndroidFocusScroll();
+  const codeWrap = useRef<View>(null);
 
   const submit = async () => {
     if (!/^\d{6}$/.test(code.trim())) {
@@ -48,8 +51,8 @@ export default function VerifyEmailScreen() {
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "bottom", "left", "right"]}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <IconButton name="chevron.left" accessibilityLabel="Go back" onPress={() => router.back()} />
           <View style={styles.heading}>
             <Text style={[styles.eyebrow, { color: colors.primary }]}>VERIFY YOUR EMAIL</Text>
@@ -57,16 +60,19 @@ export default function VerifyEmailScreen() {
             <Text style={[styles.subtitle, { color: colors.muted }]}>We sent a 6-digit code to {profile?.email || "your email"}. You need it before you can connect with your partner.</Text>
           </View>
           <FieldLabel>Verification code</FieldLabel>
-          <HamiInput
-            value={code}
-            onChangeText={(value) => { setCode(value); setError(""); }}
-            keyboardType="number-pad"
-            maxLength={6}
-            placeholder="123456"
-            returnKeyType="send"
-            onSubmitEditing={submit}
-            style={styles.codeInput}
-          />
+          <View ref={codeWrap} collapsable={false}>
+            <HamiInput
+              value={code}
+              onChangeText={(value) => { setCode(value); setError(""); }}
+              keyboardType="number-pad"
+              maxLength={6}
+              placeholder="123456"
+              returnKeyType="send"
+              onSubmitEditing={submit}
+              onFocus={() => ensureVisible(codeWrap)}
+              style={styles.codeInput}
+            />
+          </View>
           <FormError message={error} />
           {notice ? <Text style={[styles.notice, { color: colors.primary }]}>{notice}</Text> : null}
           <PrimaryButton label={busy ? "Verifying…" : "Verify email"} icon="checkmark" onPress={submit} />

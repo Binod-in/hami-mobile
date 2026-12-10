@@ -1,10 +1,11 @@
-import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text } from "react-native";
+import { useRef, useState } from "react";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { FormError, HamiTextArea, PrimaryButton, TextButton } from "@/components/hami-primitives";
 import { useAccount } from "@/lib/account-context";
+import { useAndroidFocusScroll } from "@/hooks/use-android-focus-scroll";
 import { useColors } from "@/hooks/use-colors";
 import { spacing } from "@/lib/design-tokens";
 
@@ -15,6 +16,8 @@ export default function RestoreKeysScreen() {
   const [phrase, setPhrase] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { scrollRef, onScroll, ensureVisible } = useAndroidFocusScroll();
+  const phraseWrap = useRef<View>(null);
 
   const submit = async () => {
     if (phrase.trim().split(/\s+/).length < 12) {
@@ -42,19 +45,22 @@ export default function RestoreKeysScreen() {
 
   return (
     <ScreenContainer className="px-5 pt-4" edges={["top", "bottom", "left", "right"]}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={[styles.eyebrow, { color: colors.primary }]}>UNLOCK YOUR HISTORY</Text>
           <Text style={[styles.title, { color: colors.foreground }]}>Enter your recovery phrase.</Text>
           <Text style={[styles.subtitle, { color: colors.muted }]}>This device does not hold your encryption keys yet. Your messages stay locked until you restore them — a password alone cannot unlock them.</Text>
-          <HamiTextArea
-            value={phrase}
-            onChangeText={(value) => { setPhrase(value); setError(""); }}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder="your 12 recovery words…"
-            style={styles.phraseInput}
-          />
+          <View ref={phraseWrap} collapsable={false}>
+            <HamiTextArea
+              value={phrase}
+              onChangeText={(value) => { setPhrase(value); setError(""); }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="your 12 recovery words…"
+              onFocus={() => ensureVisible(phraseWrap)}
+              style={styles.phraseInput}
+            />
+          </View>
           <FormError message={error} />
           <PrimaryButton label={busy ? "Unlocking…" : "Restore my history"} icon="lock.fill" onPress={submit} />
           <TextButton label="Skip for now" onPress={skip} />

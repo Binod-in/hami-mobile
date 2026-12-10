@@ -10,6 +10,7 @@ import { daysUntilAnniversary, daysUntilBirthday, initialsFor } from "@/lib/util
 import { useColors } from "@/hooks/use-colors";
 import { useAccount } from "@/lib/account-context";
 import { RecoveryView } from "@/components/recovery-view";
+import { encryptText, isUnlocked } from "@/lib/hami-crypto";
 import { trpc } from "@/lib/trpc";
 import { plum, radius, shadows, spacing } from "@/lib/design-tokens";
 
@@ -18,12 +19,14 @@ type Panel = "connect" | "dates" | "letters" | "gifts" | "privacy" | "password" 
 export default function MoreScreen() {
   const colors = useColors();
   const router = useRouter();
-  const { profile, signOut, deleteAccount, changePassword, exportData } = useAccount();
-  const { letters, sendLetter, lastGift, sendGift, partner } = useHami();
+  const { profile, signOut, deleteAccount, changePassword, exportData, e2eeStatus } = useAccount();
+  const { letters, sendLetter, partner } = useHami();
+  const utils = trpc.useUtils();
   const connectionsQuery = trpc.connections.list.useQuery(undefined, { refetchOnWindowFocus: false });
   const invitesQuery = trpc.connections.myInvites.useQuery(undefined, { refetchOnWindowFocus: false });
   const createInviteMutation = trpc.connections.createInvite.useMutation();
   const acceptInviteMutation = trpc.connections.acceptInvite.useMutation();
+  const sendGiftMutation = trpc.gifts.send.useMutation();
   const connection = connectionsQuery.data?.[0] ?? null;
   const pendingInvite = (invitesQuery.data ?? []).find((invite) => invite.status === "pending") ?? null;
   const initials = initialsFor(profile?.displayName, "YOU");
@@ -38,9 +41,53 @@ export default function MoreScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
   const [selectedGift, setSelectedGift] = useState<Gift | null>(null);
+  const [giftQty, setGiftQty] = useState(1);
+  const [giftBusy, setGiftBusy] = useState(false);
+  const [giftSent, setGiftSent] = useState<{ qty: number; gift: string; peer: string } | null>(null);
   const [notifications, setNotifications] = useState(true);
 
   const closePanel = () => setPanel(null);
+  const cryptoReady = e2eeStatus === "ready" && isUnlocked();
+  const giftPeerName = connection?.peer?.displayName || "your person";
+
+  const doSendGift = async () => {
+    if (!selectedGift || !connection?.peer || giftBusy) return;
+    if (!cryptoReady) {
+      showAlert("Keys locked", "Unlock with your recovery phrase before sending a gift.");
+      return;
+    }
+    const peerKey = connection.peer.identityPublicKey ?? null;
+    if (!peerKey) {
+      showAlert("Not ready yet", "Wait for your partner's encryption setup before sending a gift.");
+      return;
+    }
+    setGiftBusy(true);
+    try {
+      const myName = profile?.displayName || "Someone";
+      await sendGiftMutation.mutateAsync({
+        recipientId: connection.peer.userId,
+        giftSlug: selectedGift.id,
+        quantity: giftQty,
+        eventBody: encryptText(connection.id, peerKey, "chat", `${myName} sent ${giftQty} × ${selectedGift.emoji} ${selectedGift.name} to ${giftPeerName}`),
+        updateTitle: encryptText(connection.id, peerKey, "update", `A gift from ${myName}`),
+        updateBody: encryptText(connection.id, peerKey, "update", `${giftQty} × ${selectedGift.emoji} ${selectedGift.name} for ${giftPeerName}`),
+        updateMood: encryptText(connection.id, peerKey, "update", "Loved"),
+      });
+      await Promise.all([
+        utils.chat.list.invalidate(),
+        utils.updates.list.invalidate(),
+        utils.conversations.list.invalidate(),
+        utils.gifts.list.invalidate(),
+      ]);
+      setGiftSent({ qty: giftQty, gift: selectedGift.name, peer: giftPeerName });
+      setSelectedGift(null);
+      setGiftQty(1);
+    } catch {
+      showAlert("Gift not sent", "Please check your connection and try again.");
+    } finally {
+      setGiftBusy(false);
+    }
+  };
   const handleSignOut = () => { signOut(); closePanel(); router.replace("/auth"); };
   const handleDeleteAccount = () => setPanel("delete");
   const doDeleteAccount = async () => {
@@ -155,7 +202,7 @@ export default function MoreScreen() {
           <ActionRow icon="⌁" title="Connect with someone" detail={connection ? `Connected${connection.peer?.displayName ? ` with ${connection.peer.displayName}` : ""}` : "Share your invite code or enter theirs"} onPress={() => setPanel("connect")} />
           <ActionRow icon="♡" title="Important dates" detail={importantDatesDetail} onPress={() => setPanel("dates")} />
           <ActionRow icon="✉" title="Letters" detail={`${letters.length} private notes · write for later`} onPress={() => setPanel("letters")} />
-          <ActionRow icon="✦" title="Virtual gifts" detail={lastGift ? `Last sent: ${lastGift.name}` : "Send a free little surprise"} onPress={() => setPanel("gifts")} />
+          <ActionRow icon="✦" title="Virtual gifts" detail={connection ? `Send to ${giftPeerName} · appears in chat and Today` : "Connect first to send gifts"} onPress={() => { setGiftSent(null); setPanel("gifts"); }} />
         </View>
         <View style={styles.section}>
           <SectionHeading title="Build a life together" />
@@ -225,22 +272,56 @@ export default function MoreScreen() {
           ) : null}
           {panel === "gifts" ? (
             <View>
-              <Text style={[styles.helper, { color: colors.muted }]}>Free gifts for the moments words can’t quite hold.</Text>
-              <View style={styles.giftGrid}>
-                {giftOptions.map((gift) => (
-                  <Pressable
-                    key={gift.id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: selectedGift?.id === gift.id }}
-                    onPress={() => setSelectedGift(gift)}
-                    style={[styles.giftCard, { backgroundColor: selectedGift?.id === gift.id ? colors.soft : colors.surface, borderColor: selectedGift?.id === gift.id ? colors.primary : colors.border }]}
-                  >
-                    <Text style={[styles.giftEmoji, { color: colors.primary }]}>{gift.emoji}</Text>
-                    <Text style={[styles.giftName, { color: colors.foreground }]}>{gift.name}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <PrimaryButton label={selectedGift ? `Send ${selectedGift.name.toLowerCase()}` : "Choose a gift"} icon="gift.fill" onPress={() => { if (selectedGift) { sendGift(selectedGift); setSelectedGift(null); setPanel(null); } }} />
+              {!connection?.peer ? (
+                <View>
+                  <Text style={[styles.helper, { color: colors.muted }]}>Virtual gifts travel to your connected person — through your chat thread and Today.</Text>
+                  <PrimaryButton label="Connect with your person first" icon="link" onPress={() => { closePanel(); router.push("/invite"); }} />
+                </View>
+              ) : giftSent ? (
+                <View>
+                  <View style={[styles.sentCard, shadows.card, { backgroundColor: colors.soft }]}>
+                    <Text style={[styles.sentEmoji, { color: colors.primary }]}>♥</Text>
+                    <Text style={[styles.sentTitle, { color: colors.foreground }]}>Sent {giftSent.qty} × {giftSent.gift} to {giftSent.peer}!</Text>
+                    <Text style={[styles.sentBody, { color: colors.foreground }]}>It appears in your chat thread and in Today, for both of you.</Text>
+                  </View>
+                  <PrimaryButton label="Done" icon="checkmark" onPress={closePanel} />
+                </View>
+              ) : (
+                <View>
+                  <Text style={[styles.helper, { color: colors.muted }]}>Free gifts for the moments words can’t quite hold.</Text>
+                  <Surface style={styles.recipientRow}>
+                    <Text style={[styles.recipientLabel, { color: colors.muted }]}>Send to:</Text>
+                    <Text style={[styles.recipientName, { color: colors.foreground }]}>{giftPeerName}</Text>
+                  </Surface>
+                  <View style={styles.giftGrid}>
+                    {giftOptions.map((gift) => (
+                      <Pressable
+                        key={gift.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: selectedGift?.id === gift.id }}
+                        onPress={() => setSelectedGift(gift)}
+                        style={[styles.giftCard, { backgroundColor: selectedGift?.id === gift.id ? colors.soft : colors.surface, borderColor: selectedGift?.id === gift.id ? colors.primary : colors.border }]}
+                      >
+                        <Text style={[styles.giftEmoji, { color: colors.primary }]}>{gift.emoji}</Text>
+                        <Text style={[styles.giftName, { color: colors.foreground }]}>{gift.name}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <View style={styles.qtyRow}>
+                    <Text style={[styles.qtyLabel, { color: colors.foreground }]}>Quantity</Text>
+                    <View style={styles.stepper}>
+                      <Pressable onPress={() => setGiftQty((qty) => Math.max(1, qty - 1))} disabled={giftQty <= 1} accessibilityRole="button" accessibilityLabel="Fewer gifts" style={[styles.stepButton, { borderColor: colors.border, opacity: giftQty <= 1 ? 0.4 : 1 }]}>
+                        <Text style={[styles.stepText, { color: colors.foreground }]}>−</Text>
+                      </Pressable>
+                      <Text style={[styles.qtyValue, { color: colors.foreground }]}>{giftQty}</Text>
+                      <Pressable onPress={() => setGiftQty((qty) => Math.min(10, qty + 1))} disabled={giftQty >= 10} accessibilityRole="button" accessibilityLabel="More gifts" style={[styles.stepButton, { borderColor: colors.border, opacity: giftQty >= 10 ? 0.4 : 1 }]}>
+                        <Text style={[styles.stepText, { color: colors.foreground }]}>+</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                  <PrimaryButton label={giftBusy ? "Sending…" : selectedGift ? `Send ${giftQty} × ${selectedGift.name.toLowerCase()}` : "Choose a gift"} icon="gift.fill" onPress={doSendGift} />
+                </View>
+              )}
             </View>
           ) : null}
           {panel === "goals" ? (
@@ -328,6 +409,19 @@ const styles = StyleSheet.create({
   dateMeta: { fontSize: 12, lineHeight: 16, marginTop: 3 },
   dateCountdown: { fontSize: 16, lineHeight: 21, fontWeight: "800" },
   letterArea: { minHeight: 132 },
+  recipientRow: { flexDirection: "row", alignItems: "center", padding: 15, marginBottom: spacing.md },
+  recipientLabel: { fontSize: 13, lineHeight: 18, fontWeight: "700", marginRight: spacing.sm },
+  recipientName: { fontSize: 15, lineHeight: 20, fontWeight: "800", flex: 1 },
+  qtyRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 17 },
+  qtyLabel: { fontSize: 14, lineHeight: 19, fontWeight: "800" },
+  stepper: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  stepButton: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  stepText: { fontSize: 22, lineHeight: 24, fontWeight: "800" },
+  qtyValue: { fontSize: 17, lineHeight: 22, fontWeight: "800", minWidth: 28, textAlign: "center" },
+  sentCard: { borderRadius: radius.lg, padding: spacing.xl, alignItems: "center", marginBottom: spacing.lg },
+  sentEmoji: { fontSize: 40, marginBottom: spacing.sm },
+  sentTitle: { fontSize: 17, lineHeight: 23, fontWeight: "800", textAlign: "center" },
+  sentBody: { fontSize: 13, lineHeight: 19, marginTop: spacing.sm, textAlign: "center" },
   giftGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginBottom: 17 },
   giftCard: { flexGrow: 1, flexBasis: "30%", minHeight: 88, borderWidth: 1, borderRadius: 17, alignItems: "center", justifyContent: "center", paddingVertical: 10 },
   giftEmoji: { fontSize: 28, marginBottom: 5 },
